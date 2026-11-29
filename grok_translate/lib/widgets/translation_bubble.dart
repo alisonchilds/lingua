@@ -71,7 +71,7 @@ class TranslationBubble extends StatelessWidget {
                     child: Container(
                       width: 28,
                       height: 28,
-                      decoration: BoxDecoration(
+                      decoration: const BoxDecoration(
                         color: AppTheme.cream,
                         shape: BoxShape.circle,
                       ),

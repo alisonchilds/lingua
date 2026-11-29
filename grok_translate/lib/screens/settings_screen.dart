@@ -13,15 +13,6 @@ class SettingsScreen extends ConsumerStatefulWidget {
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-// Built-in xAI voice options
-const _kBuiltInVoices = [
-  ('eve', 'Eve', 'Female · Energetic, upbeat'),
-  ('ara', 'Ara', 'Female · Warm, friendly'),
-  ('rex', 'Rex', 'Male · Confident, clear'),
-  ('sal', 'Sal', 'Neutral · Smooth, balanced'),
-  ('leo', 'Leo', 'Male · Authoritative, strong'),
-];
-
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   late String _myLangCode;
   late String _voiceId;
@@ -43,18 +34,33 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   Future<void> _loadCustomVoices() async {
     if (!mounted) return;
-    setState(() { _loadingVoices = true; _voiceLoadError = null; });
+    setState(() {
+      _loadingVoices = true;
+      _voiceLoadError = null;
+    });
     try {
       final voices = await _voiceService.fetchCustomVoices();
-      if (mounted) setState(() { _customVoices = voices; _loadingVoices = false; });
+      if (mounted) {
+        setState(() {
+          _customVoices = voices;
+          _loadingVoices = false;
+        });
+      }
     } catch (e) {
-      if (mounted) setState(() { _voiceLoadError = e.toString(); _loadingVoices = false; });
+      if (mounted) {
+        setState(() {
+          _voiceLoadError = 'Could not load cloned voices. Tap refresh to retry.';
+          _loadingVoices = false;
+        });
+      }
     }
   }
 
   Future<void> _setMyLanguage(String code) async {
     final lang = kSupportedLanguages.firstWhere((l) => l.code == code);
-    await ref.read(preferencesServiceProvider).setMyLanguage(code, lang.name);
+    await ref
+        .read(conversationControllerProvider.notifier)
+        .setMyLanguage(code, lang.name);
     if (mounted) setState(() => _myLangCode = code);
   }
 
@@ -152,6 +158,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     padding: EdgeInsets.symmetric(vertical: 16),
                     child: Center(child: SizedBox(width: 20, height: 20,
                         child: CircularProgressIndicator(strokeWidth: 2))),
+                  )
+                else if (_voiceLoadError != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+                    child: Text(
+                      _voiceLoadError!,
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: theme.colorScheme.error),
+                    ),
                   )
                 else if (_customVoices.isEmpty)
                   Padding(

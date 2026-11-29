@@ -8,7 +8,6 @@ import '../controllers/conversation_controller.dart';
 import '../models/conversation_models.dart';
 import '../router/app_router.dart';
 import '../theme/app_theme.dart';
-import '../widgets/language_selector.dart';
 import '../widgets/translation_bubble.dart';
 
 class ConversationScreen extends ConsumerStatefulWidget {
@@ -19,7 +18,8 @@ class ConversationScreen extends ConsumerStatefulWidget {
 }
 
 class _ConversationScreenState extends ConsumerState<ConversationScreen> {
-  final _scrollController = ScrollController();
+  final _translateScrollController = ScrollController();
+  final _subtitlesScrollController = ScrollController();
   // 0 = Translate, 1 = Subtitles, 2 = History, 3 = Discover
   int _currentTab = 0;
 
@@ -39,15 +39,19 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
 
   @override
   void dispose() {
-    _scrollController.dispose();
+    _translateScrollController.dispose();
+    _subtitlesScrollController.dispose();
     _testInputController.dispose();
     super.dispose();
   }
 
   void _scrollToBottom() {
-    if (_scrollController.hasClients) {
-      _scrollController.animateTo(
-        _scrollController.position.maxScrollExtent,
+    final ctrl = _currentTab == 1
+        ? _subtitlesScrollController
+        : _translateScrollController;
+    if (ctrl.hasClients) {
+      ctrl.animateTo(
+        ctrl.position.maxScrollExtent,
         duration: const Duration(milliseconds: 280),
         curve: Curves.easeOut,
       );
@@ -104,7 +108,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
           // ── Tab 0: Translate ─────────────────────────────────────────────
           _TranslateTab(
             state: state,
-            scrollController: _scrollController,
+            scrollController: _translateScrollController,
             showTestInput: _showTestInput,
             testInputController: _testInputController,
             onToggleTest: () => setState(() => _showTestInput = !_showTestInput),
@@ -118,7 +122,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
           // ── Tab 1: Subtitles ──────────────────────────────────────────────
           _SubtitlesTab(
             state: state,
-            scrollController: _scrollController,
+            scrollController: _subtitlesScrollController,
             onStart: _startSession,
           ),
           // ── Tab 2: History ────────────────────────────────────────────────
@@ -303,6 +307,7 @@ class _LanguagePills extends ConsumerWidget {
       builder: (_) => _LanguagePickerSheet(
         title: isLeft ? 'My Language' : 'Partner\'s Language',
         selectedCode: isLeft ? cfg.lang1Code : cfg.lang2Code,
+        showAuto: !isLeft,
         onSelect: (lang) {
           Navigator.of(context).pop();
           final notifier = ref.read(conversationControllerProvider.notifier);
@@ -327,14 +332,36 @@ class _LanguagePills extends ConsumerWidget {
     );
   }
 
+  void _swap(WidgetRef ref) {
+    final cfg = state.languageConfig ?? const LanguageConfig();
+    if (cfg.autoDetect || cfg.lang1Code == 'auto' || cfg.lang2Code == 'auto') {
+      return;
+    }
+    final swapped = cfg.copyWith(
+      lang1Code: cfg.lang2Code,
+      lang1Name: cfg.lang2Name,
+      lang2Code: cfg.lang1Code,
+      lang2Name: cfg.lang1Name,
+      autoDetect: false,
+    );
+    ref.read(conversationControllerProvider.notifier).setLanguageConfig(swapped);
+    ref
+        .read(preferencesServiceProvider)
+        .setMyLanguage(swapped.lang1Code, swapped.lang1Name);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final cfg = state.languageConfig ?? const LanguageConfig();
 
     final myLang = ref.read(preferencesServiceProvider).getMyLanguageName();
     final lang1 = cfg.lang1Name == 'Auto Detect' ? myLang : cfg.lang1Name;
-    final lang2 = state.detectedLang2 ??
-        (cfg.autoDetect ? 'Auto' : cfg.lang2Name);
+    // Only show detectedLang2 in auto-detect mode; explicit picks always win.
+    final lang2 = cfg.autoDetect
+        ? (state.detectedLang2 ?? 'Auto')
+        : cfg.lang2Name;
+    final canSwap =
+        !cfg.autoDetect && cfg.lang1Code != 'auto' && cfg.lang2Code != 'auto';
 
     return Container(
       color: AppTheme.dark,
@@ -346,10 +373,16 @@ class _LanguagePills extends ConsumerWidget {
             label: lang1,
             onTap: () => _pick(context, ref, isLeft: true),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Icon(Icons.swap_horiz_rounded,
-                color: Colors.white.withValues(alpha: 0.7), size: 20),
+          GestureDetector(
+            onTap: canSwap ? () => _swap(ref) : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Icon(
+                Icons.swap_horiz_rounded,
+                color: Colors.white.withValues(alpha: canSwap ? 0.85 : 0.4),
+                size: 20,
+              ),
+            ),
           ),
           _Pill(
             label: lang2,
@@ -404,10 +437,12 @@ class _LanguagePickerSheet extends StatefulWidget {
     required this.title,
     required this.selectedCode,
     required this.onSelect,
+    this.showAuto = true,
   });
   final String title;
   final String selectedCode;
   final void Function(SupportedLanguage lang) onSelect;
+  final bool showAuto;
 
   @override
   State<_LanguagePickerSheet> createState() => _LanguagePickerSheetState();
@@ -420,6 +455,7 @@ class _LanguagePickerSheetState extends State<_LanguagePickerSheet> {
   Widget build(BuildContext context) {
     final filtered = kSupportedLanguages
         .where((l) =>
+            (widget.showAuto || l.code != 'auto') &&
             l.name.toLowerCase().contains(_query.toLowerCase()))
         .toList();
 
@@ -943,6 +979,9 @@ class _SubtitlesTab extends StatelessWidget {
 
     return Column(
       children: [
+        if (state.status == ConversationStatus.error &&
+            state.errorMessage != null)
+          _ErrorBanner(message: state.errorMessage!),
         if (state.isSessionActive && !state.isConnected)
           const _ReconnectBanner(),
         Expanded(

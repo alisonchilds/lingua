@@ -95,22 +95,27 @@ export default {
         return new Response("Internal Server Error: proxy not configured", { status: 500 });
       }
       const body = await request.text();
-      const upstream = await fetch(GROK_CHAT_URL, {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${env.XAI_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body,
-      });
-      const text = await upstream.text();
-      return new Response(text, {
-        status: upstream.status,
-        headers: {
-          "Content-Type": "application/json",
-          ...securityHeaders(origin),
-        },
-      });
+      try {
+        const upstream = await fetch(GROK_CHAT_URL, {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${env.XAI_API_KEY}`,
+            "Content-Type": "application/json",
+          },
+          body,
+        });
+        const text = await upstream.text();
+        return new Response(text, {
+          status: upstream.status,
+          headers: {
+            "Content-Type": "application/json",
+            ...securityHeaders(origin),
+          },
+        });
+      } catch (err) {
+        console.error("[proxy] Upstream /translate error:", err);
+        return jsonResponse({ error: "Upstream translation service unavailable" }, 502, securityHeaders(origin));
+      }
     }
 
     // ── 4. STT WebSocket proxy (subtitles mode real-time captions) ─────────
@@ -183,17 +188,22 @@ export default {
       }
       // Forward optional query params (limit, pagination_token)
       const xaiUrl = `https://api.x.ai/v1/custom-voices${url.search}`;
-      const upstream = await fetch(xaiUrl, {
-        headers: { "Authorization": `Bearer ${env.XAI_API_KEY}` },
-      });
-      const body = await upstream.text();
-      return new Response(body, {
-        status: upstream.status,
-        headers: {
-          "Content-Type": "application/json",
-          ...securityHeaders(origin),
-        },
-      });
+      try {
+        const upstream = await fetch(xaiUrl, {
+          headers: { "Authorization": `Bearer ${env.XAI_API_KEY}` },
+        });
+        const body = await upstream.text();
+        return new Response(body, {
+          status: upstream.status,
+          headers: {
+            "Content-Type": "application/json",
+            ...securityHeaders(origin),
+          },
+        });
+      } catch (err) {
+        console.error("[proxy] Upstream /custom-voices error:", err);
+        return jsonResponse({ error: "Upstream voice service unavailable" }, 502, securityHeaders(origin));
+      }
     }
 
     // ── 6. Only accept WebSocket upgrades beyond this point ───────────────
@@ -343,9 +353,10 @@ function corsPreflightResponse(origin) {
 }
 
 function securityHeaders(origin) {
+  const allowed = isAllowedOrigin(origin);
   return {
-    "Access-Control-Allow-Origin": isAllowedOrigin(origin) ? (origin || "*") : "null",
-    "Access-Control-Allow-Credentials": "true",
+    "Access-Control-Allow-Origin": allowed ? (origin || "*") : "null",
+    ...(allowed && origin ? { "Access-Control-Allow-Credentials": "true" } : {}),
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "strict-origin-when-cross-origin",

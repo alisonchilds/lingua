@@ -30,13 +30,13 @@ class AppTheme {
         ),
         scaffoldBackgroundColor: cream,
         fontFamily: 'Roboto',
-        appBarTheme: AppBarTheme(
+        appBarTheme: const AppBarTheme(
           backgroundColor: dark,
           foregroundColor: Colors.white,
           elevation: 0,
           centerTitle: false,
-          iconTheme: const IconThemeData(color: Colors.white),
-          actionsIconTheme: const IconThemeData(color: Colors.white),
+          iconTheme: IconThemeData(color: Colors.white),
+          actionsIconTheme: IconThemeData(color: Colors.white),
         ),
         cardTheme: const CardTheme(
           elevation: 0,

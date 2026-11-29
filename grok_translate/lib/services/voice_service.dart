@@ -67,15 +67,17 @@ class VoiceService {
             isCustom: true,
           );
         }).toList();
-      } else if (response.statusCode == 403) {
-        // Enterprise-only API or feature not enabled — not an error for most users
-        _log.d('Custom voices API returned 403 (feature may not be enabled).');
+      } else if (response.statusCode == 403 || response.statusCode == 404) {
+        // Feature not enabled or endpoint not yet deployed on proxy
+        _log.d('Custom voices API returned ${response.statusCode}.');
+        return [];
       } else {
         _log.w('Custom voices fetch failed: ${response.statusCode}');
+        throw Exception('HTTP ${response.statusCode}');
       }
     } catch (e) {
       _log.w('Custom voices fetch error: $e');
+      rethrow;
     }
-    return [];
   }
 }
