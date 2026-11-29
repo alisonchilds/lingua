@@ -27,17 +27,25 @@ class WebMicService {
 
   Future<bool> start() async {
     try {
-      // Request microphone permission
+      // Request microphone permission with browser hardware AEC / noise suppression
       final mediaDevices = web.window.navigator.mediaDevices;
+      final audioConstraints = web.MediaTrackConstraints(
+        echoCancellation: true.toJS,
+        noiseSuppression: true.toJS,
+        autoGainControl: true.toJS,
+      );
       final constraints = web.MediaStreamConstraints(
-        audio: true.toJS,
+        audio: audioConstraints,
         video: false.toJS,
       );
       _stream = await mediaDevices.getUserMedia(constraints).toDart;
 
-      // Create AudioContext at 16 kHz
+      // Create AudioContext at 16 kHz (resume if Safari started it suspended)
       final ctxOptions = web.AudioContextOptions(sampleRate: _sampleRate);
       _audioCtx = web.AudioContext(ctxOptions);
+      if (_audioCtx!.state == 'suspended') {
+        await _audioCtx!.resume().toDart;
+      }
 
       // Load the AudioWorklet processor script
       await _audioCtx!.audioWorklet

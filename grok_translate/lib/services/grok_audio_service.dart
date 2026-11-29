@@ -169,7 +169,10 @@ class GrokAudioService {
     h.setUint8(36, 0x64); h.setUint8(37, 0x61); h.setUint8(38, 0x74); h.setUint8(39, 0x61);
     h.setUint32(40, dataLength, Endian.little);
 
-    return Uint8List.fromList(h.buffer.asUint8List() + pcm);
+    final out = Uint8List(totalLength);
+    out.setRange(0, 44, h.buffer.asUint8List());
+    out.setRange(44, totalLength, pcm);
+    return out;
   }
 
   Future<void> dispose() async {

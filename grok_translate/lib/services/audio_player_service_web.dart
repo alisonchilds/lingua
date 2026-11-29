@@ -9,10 +9,16 @@ import 'dart:typed_data';
 import 'package:web/web.dart' as web;
 
 class WebAudioHelper {
+  static web.HTMLAudioElement? _activeAudio;
+  static String? _activeUrl;
+  static Completer<void>? _activeCompleter;
+
   static void playWav(Uint8List wav, Completer<void> completer) {
-    // Wrap the raw bytes in a Blob and create an object URL.
-    final jsBytes = wav.buffer.toJS;
-    final blobParts = [jsBytes].toJS;
+    // Stop any previous playback cleanly before starting a new clip.
+    stop();
+
+    // Use wav.toJS (JSUint8Array) so byteOffset/length views are always safe.
+    final blobParts = [wav.toJS].toJS;
     final options = web.BlobPropertyBag(type: 'audio/wav');
     final blob = web.Blob(blobParts, options);
     final url = web.URL.createObjectURL(blob);
@@ -20,7 +26,18 @@ class WebAudioHelper {
     final audio = web.HTMLAudioElement();
     audio.src = url;
 
-    void cleanup() => web.URL.revokeObjectURL(url);
+    _activeAudio = audio;
+    _activeUrl = url;
+    _activeCompleter = completer;
+
+    void cleanup() {
+      if (_activeAudio == audio) {
+        _activeAudio = null;
+        _activeUrl = null;
+        _activeCompleter = null;
+      }
+      web.URL.revokeObjectURL(url);
+    }
 
     audio.addEventListener(
       'ended',
@@ -42,12 +59,9 @@ class WebAudioHelper {
 
     // play() returns a Promise that REJECTS when autoplay is blocked by the
     // browser (e.g. AudioContext not yet resumed after a user gesture).
-    // If we ignore that rejection the completer never completes, leaving the
-    // app permanently stuck in the "speaking" state.
+    // Handle the rejection so the completer never hangs in "speaking" state.
     audio.play().toDart.then<void>(
-      (_) {
-        // Playback started successfully — 'ended' / 'error' drive completion.
-      },
+      (_) {},
       onError: (dynamic e) {
         cleanup();
         if (!completer.isCompleted) {
@@ -55,5 +69,32 @@ class WebAudioHelper {
         }
       },
     );
+  }
+
+  /// Immediately stop any active HTMLAudioElement playback on web.
+  static void stop() {
+    final audio = _activeAudio;
+    final url = _activeUrl;
+    final completer = _activeCompleter;
+
+    _activeAudio = null;
+    _activeUrl = null;
+    _activeCompleter = null;
+
+    if (audio != null) {
+      try {
+        audio.pause();
+        audio.currentTime = 0;
+        audio.src = '';
+      } catch (_) {}
+    }
+    if (url != null) {
+      try {
+        web.URL.revokeObjectURL(url);
+      } catch (_) {}
+    }
+    if (completer != null && !completer.isCompleted) {
+      completer.complete();
+    }
   }
 }

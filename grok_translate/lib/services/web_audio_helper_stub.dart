@@ -8,4 +8,8 @@ class WebAudioHelper {
     // No-op on native – just_audio handles playback directly.
     completer.complete();
   }
+
+  static void stop() {
+    // No-op on native.
+  }
 }
