@@ -3,7 +3,7 @@ import 'package:grok_translate/utils/translation_guard.dart';
 
 void main() {
   group('TranslationGuard', () {
-    test('detects common assistant phrases', () {
+    test('detects common English assistant phrases', () {
       expect(
         TranslationGuard.looksLikeAssistantReply(
           'Hello! How can I help you today?',
@@ -13,6 +13,90 @@ void main() {
       );
       expect(
         TranslationGuard.looksLikeAssistantReply('Bonjour', 'Hello'),
+        isFalse,
+      );
+    });
+
+    test('detects non-English assistant phrases', () {
+      expect(
+        TranslationGuard.looksLikeAssistantReply(
+          'Bonjour ! Comment puis-je vous aider aujourd\'hui ?',
+          'Hello',
+        ),
+        isTrue,
+      );
+      expect(
+        TranslationGuard.looksLikeAssistantReply(
+          '¡Hola! ¿Cómo puedo ayudarte?',
+          'Hello',
+        ),
+        isTrue,
+      );
+      expect(
+        TranslationGuard.looksLikeAssistantReply(
+          'Hallo! Wie kann ich Ihnen helfen?',
+          'Hello',
+        ),
+        isTrue,
+      );
+    });
+
+    test('detects answering a wellbeing question instead of translating it', () {
+      expect(
+        TranslationGuard.looksLikeAssistantReply(
+          "I'm doing well, thanks! How about you?",
+          'Comment allez-vous?',
+        ),
+        isTrue,
+      );
+      expect(
+        TranslationGuard.looksLikeAssistantReply(
+          'Je vais très bien, merci !',
+          'How are you?',
+        ),
+        isTrue,
+      );
+    });
+
+    test('does NOT falsely flag valid translations of greetings and questions', () {
+      expect(
+        TranslationGuard.shouldRetryStrict(
+          output: 'How are you?',
+          originalInput: 'Comment allez-vous ?',
+          targetLanguage: 'English',
+        ),
+        isFalse,
+      );
+      expect(
+        TranslationGuard.shouldRetryStrict(
+          output: 'Good morning',
+          originalInput: 'Guten Morgen',
+          targetLanguage: 'English',
+        ),
+        isFalse,
+      );
+      expect(
+        TranslationGuard.shouldRetryStrict(
+          output: 'Merci beaucoup.',
+          originalInput: 'Thank you very much.',
+          targetLanguage: 'French',
+        ),
+        isFalse,
+      );
+      expect(
+        TranslationGuard.shouldRetryStrict(
+          output: 'Oui, ça va très bien.',
+          originalInput: 'Yes, I am doing very well.',
+          targetLanguage: 'French',
+        ),
+        isFalse,
+      );
+      expect(
+        TranslationGuard.shouldRetryStrict(
+          output: 'Muchas gracias, amigo.',
+          originalInput: 'Thank you very much, friend.',
+          targetLanguage: 'Spanish',
+        ),
         isFalse,
       );
     });
@@ -31,6 +115,22 @@ void main() {
           'English',
         ),
         isTrue,
+      );
+      expect(
+        TranslationGuard.looksLikeMultilingualGarbage(
+          'Bonjour. Hello.',
+          'French',
+          originalInput: 'Good day',
+        ),
+        isTrue,
+      );
+      // CJK is allowed when target IS Chinese
+      expect(
+        TranslationGuard.looksLikeMultilingualGarbage(
+          '你好，请问洗手间在哪里？',
+          'Chinese',
+        ),
+        isFalse,
       );
     });
 

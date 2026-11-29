@@ -42,7 +42,7 @@ class TranscriptCorrection {
     if (t.isEmpty) return t;
 
     final frenchLikely = sessionIncludesFrench(
-          languageConfig: languageConfig,
+          cfg: languageConfig,
           detectedLang1: detectedLang1,
           detectedLang2: detectedLang2,
         ) ||

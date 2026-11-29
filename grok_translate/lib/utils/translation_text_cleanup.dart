@@ -5,6 +5,18 @@ class TranslationTextCleanup {
   static String _norm(String s) =>
       s.toLowerCase().replaceAll(RegExp(r'[^\w\s]'), '').trim();
 
+  /// True for empty/punctuation-only strings or common Whisper silence
+  /// hallucinations like "[Music]", "(applause)", "♪", "...".
+  static bool isNoiseTranscript(String text) {
+    final t = text.trim();
+    if (t.isEmpty) return true;
+    // Only punctuation, whitespace, or musical notes
+    if (RegExp(r'^[\s\p{P}\p{S}]+$', unicode: true).hasMatch(t)) return true;
+    // Bracketed or parenthesized non-speech tags like [Music], (silence), [Blank_Audio]
+    if (RegExp(r'^[\[\(][^\]\)]{1,30}[\]\)]\.?$').hasMatch(t)) return true;
+    return false;
+  }
+
   /// Collapse exact duplicate phrases the model or API sometimes echoes twice.
   static String deduplicateRepeatedPhrase(String text) {
     var t = text.trim();

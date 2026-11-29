@@ -52,5 +52,13 @@ void main() {
         'So, Bo Arts.',
       );
     });
+
+    test('isNoiseTranscript filters punctuation and silence markers', () {
+      expect(TranslationTextCleanup.isNoiseTranscript(''), isTrue);
+      expect(TranslationTextCleanup.isNoiseTranscript('...'), isTrue);
+      expect(TranslationTextCleanup.isNoiseTranscript('[Music]'), isTrue);
+      expect(TranslationTextCleanup.isNoiseTranscript('(silence)'), isTrue);
+      expect(TranslationTextCleanup.isNoiseTranscript('Bonjour'), isFalse);
+    });
   });
 }

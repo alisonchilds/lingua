@@ -68,12 +68,9 @@ final conversationControllerProvider =
 ///         Translator: audio + text response → AudioPlayerService → speaker
 ///         Subtitles:  text-only response   → partialTranscript → messages
 ///
-///   The previous separate STT WebSocket + REST translate path for Subtitles
-///   has been removed. The Realtime API handles both modes natively.
-///
 /// ── State machine ─────────────────────────────────────────────────────────
 ///   idle       → listening   (session started, VAD waiting for speech)
-///   listening  → translating (VAD speech-stop / transcript accumulator fires)
+///   listening  → translating (transcript accumulator fires)
 ///   translating→ speaking    (first audio delta received — Translator only)
 ///   speaking   → listening   (audio.done + playback complete)
 ///   *          → error       (unrecoverable error)
@@ -106,12 +103,13 @@ class ConversationController extends StateNotifier<ConversationState> {
   // Accumulate transcript deltas for the current utterance
   final StringBuffer _transcriptBuffer = StringBuffer();
 
-  bool _translateForward = true;
   String? _pendingFrom;
   String? _pendingTo;
+  String? _pendingPairLang1;
+  String? _pendingPairLang2;
   Speaker? _pendingSpeaker;
-  String? _pendingTranscript;     // original spoken/typed text shown small in the bubble
-  String? _previousOriginalText; // transcript of the last completed translation (biDir context)
+  String? _pendingTranscript; // original spoken/typed text shown small in bubble
+  String? _utteranceDetectedLang; // language detected for THIS utterance only
   bool _responseMessageAdded = false;
 
   // Translator mode: true while a response is in-flight (including audio
@@ -119,9 +117,21 @@ class ConversationController extends StateNotifier<ConversationState> {
   // Subtitles mode: true while the text response is being generated.
   bool _translationInFlight = false;
 
-  // Set to true when the session starts; cleared when session.updated is
-  // received. The mic only starts after session.updated so the server has
-  // applied create_response:false before any audio arrives.
+  // True when we aborted an assistant-drift response and are waiting for the
+  // strict-retry response.created — ignores trailing events from the old one.
+  bool _ignoringAbortedResponse = false;
+
+  // Prevents _playerSub's playing=false handler from clearing
+  // _translationInFlight when we intentionally stop playback during a retry.
+  bool _suppressPlayerIdleReset = false;
+
+  // Tracks whether any audio delta arrived for the current translator response
+  // so response.done can release _translationInFlight if audio never came.
+  bool _audioPlaybackStarted = false;
+
+  // Set to true BEFORE connect(); cleared when session.updated is received.
+  // The mic only starts after session.updated so the server has applied
+  // create_response:false before any audio arrives.
   bool _pendingSessionReady = false;
 
   Timer? _transcriptDebounce;
@@ -140,8 +150,7 @@ class ConversationController extends StateNotifier<ConversationState> {
 
   bool _translatorMessageCommitted = false;
 
-  /// Only the first audio transcript.done per response is staged (xAI may send
-  /// both response.audio_transcript.done and response.output_audio_transcript.done).
+  /// Only the first audio transcript.done per response is staged.
   bool _translatorTranscriptDoneHandled = false;
 
   // Replay cache: maps message ID → WAV bytes so the user can re-hear any
@@ -168,9 +177,26 @@ class ConversationController extends StateNotifier<ConversationState> {
 
     _apiEventSub = _api.events.listen(_handleApiEvent);
 
-    // Both modes use the Realtime API — track connection status for both.
+    // Track connection status and clear stuck in-flight state on disconnect.
     _connectionSub = _api.connectionStatus.listen((connected) {
       state = state.copyWith(isConnected: connected);
+      if (!connected && state.isSessionActive) {
+        _translationInFlight = false;
+        _ignoringAbortedResponse = false;
+        _audioPlaybackStarted = false;
+        _pendingTranslatedText = null;
+        _lastTranslatedText = null;
+        _transcriptDebounce?.cancel();
+        _transcriptAccumulator.clear();
+        _transcriptBuffer.clear();
+      } else if (connected && state.isSessionActive) {
+        if (state.status == ConversationStatus.error) {
+          state = state.copyWith(errorMessage: null);
+        }
+        if (!_translationInFlight) {
+          _setStatus(ConversationStatus.listening);
+        }
+      }
     });
 
     // _translationInFlight is cleared here (not in responseDone) for
@@ -183,7 +209,11 @@ class ConversationController extends StateNotifier<ConversationState> {
         _setStatus(ConversationStatus.speaking);
       } else {
         _audio.setPlaying(false);
+        if (_suppressPlayerIdleReset) {
+          return;
+        }
         _translationInFlight = false;
+        _audioPlaybackStarted = false;
         _lastTranslatedText = null; // allow same phrase on the next utterance
         // Start the post-playback echo gate. Room reverberation from the
         // speaker can persist for several hundred ms after audio ends — block
@@ -211,6 +241,7 @@ class ConversationController extends StateNotifier<ConversationState> {
       isSessionActive: true,
       errorMessage: null,
       messages: [],
+      partialTranscript: '',
     );
     _setStatus(ConversationStatus.listening);
 
@@ -220,6 +251,10 @@ class ConversationController extends StateNotifier<ConversationState> {
       silenceDurationMs: state.vadSilenceDurationMs,
     );
 
+    // Set BEFORE connect() so a fast session.updated arriving before connect()
+    // resolves still triggers _onSessionReady() and starts the microphone.
+    _pendingSessionReady = true;
+
     await _api.connect(
       languageConfig: langCfg,
       vadSettings: vadSettings,
@@ -227,9 +262,6 @@ class ConversationController extends StateNotifier<ConversationState> {
       voiceId: _prefs.getVoiceId(),
     );
 
-    // Mic starts in _onSessionReady() once session.updated is received,
-    // ensuring create_response:false is applied before any audio arrives.
-    _pendingSessionReady = true;
     _log.i('Session starting (${state.appMode.name}) — '
         'waiting for session.updated before mic.');
   }
@@ -240,19 +272,29 @@ class ConversationController extends StateNotifier<ConversationState> {
     _transcriptDebounce?.cancel();
     _postPlaybackTimer?.cancel();
     _transcriptAccumulator.clear();
+    _transcriptBuffer.clear();
+    _translationInFlight = false;
+    _ignoringAbortedResponse = false;
+    _audioPlaybackStarted = false;
+    _pendingTranslatedText = null;
+    _translatorMessageCommitted = false;
+    _translatorTranscriptDoneHandled = false;
+    _utteranceDetectedLang = null;
     _lastTranslatedText = null;
     _strictRetryUsed = false;
     _audioCache.clear();
-    _previousOriginalText = null;
-    // Always reset speaker alternation so the next session opens with User1.
-    _translateForward = true;
 
     await _micSub?.cancel();
     _micSub = null;
 
     await _audio.stopRecording();
     await _api.disconnect();
-    await _player.stop();
+    _suppressPlayerIdleReset = true;
+    try {
+      await _player.stop();
+    } finally {
+      _suppressPlayerIdleReset = false;
+    }
 
     state = state.copyWith(
       isSessionActive: false,
@@ -260,6 +302,7 @@ class ConversationController extends StateNotifier<ConversationState> {
       status: ConversationStatus.idle,
       activeSpeaker: null,
       partialTranscript: '',
+      errorMessage: null,
       // Clear detected languages so stale badges don't show on next session.
       detectedLang1: null,
       detectedLang2: null,
@@ -274,19 +317,31 @@ class ConversationController extends StateNotifier<ConversationState> {
     state = state.copyWith(appMode: mode);
   }
 
-  /// Update language config (persisted). Updates the live session if active.
+  /// Update language config (persisted). Updates the live session if active
+  /// and clears stale detected-language badges from the previous pair.
   Future<void> setLanguageConfig(LanguageConfig cfg) async {
-    state = state.copyWith(languageConfig: cfg);
+    _utteranceDetectedLang = null;
+    state = state.copyWith(
+      languageConfig: cfg,
+      detectedLang1: null,
+      detectedLang2: null,
+      detectedLang1Flag: null,
+      detectedLang2Flag: null,
+    );
     await _prefs.setLanguageConfig(cfg);
-    if (state.isSessionActive) {
-      _api.updateSession(
-        languageConfig: cfg,
-        vadSettings: VadSettings(
-          threshold: state.vadThreshold,
-          silenceDurationMs: state.vadSilenceDurationMs,
-        ),
-      );
-    }
+    _applySessionSettingsIfActive();
+  }
+
+  /// Update the user's primary language (Settings) and sync the active
+  /// language config so the Translate pill updates immediately.
+  Future<void> setMyLanguage(String code, String name) async {
+    await _prefs.setMyLanguage(code, name);
+    final current = state.languageConfig ?? const LanguageConfig();
+    final updated = current.copyWith(
+      lang1Code: code,
+      lang1Name: name,
+    );
+    await setLanguageConfig(updated);
   }
 
   /// Toggle subtitle visibility (persisted).
@@ -339,6 +394,22 @@ class ConversationController extends StateNotifier<ConversationState> {
   // ---------------------------------------------------------------------------
 
   void _handleApiEvent(GrokServerEvent event) {
+    // While waiting for a strict-retry response.created, drop trailing events
+    // belonging to the aborted assistant-mode response.
+    if (_ignoringAbortedResponse) {
+      if (event.type == GrokServerEventType.responseCreated) {
+        _ignoringAbortedResponse = false;
+      } else if (event.type == GrokServerEventType.responseAudioDelta ||
+          event.type == GrokServerEventType.responseAudioDone ||
+          event.type == GrokServerEventType.responseAudioTranscriptDelta ||
+          event.type == GrokServerEventType.responseAudioTranscriptDone ||
+          event.type == GrokServerEventType.responseTextDelta ||
+          event.type == GrokServerEventType.responseTextDone ||
+          event.type == GrokServerEventType.responseDone) {
+        return;
+      }
+    }
+
     switch (event.type) {
       case GrokServerEventType.sessionCreated:
         _log.d('Session created (waiting for session.updated).');
@@ -356,23 +427,24 @@ class ConversationController extends StateNotifier<ConversationState> {
         // Barge-in (Translator): cancel any in-progress audio response.
         if (state.status == ConversationStatus.speaking) {
           _api.cancelResponse();
-          _player.stop();
+          unawaited(_player.stop());
         }
         // Subtitles: reset to listening and clear the previous translation's
         // streamed text so the screen is clean before the new phrase arrives.
         if (state.appMode == AppMode.subtitles) {
           _resetToListening();
-        } else {
+        } else if (!_translationInFlight) {
           _setStatus(ConversationStatus.listening);
         }
         break;
 
       case GrokServerEventType.inputAudioBufferSpeechStopped:
-        _setStatus(ConversationStatus.translating);
-        _transcriptBuffer.clear();
-        // If we already have accumulated text, fire a shorter debounce now
-        // that speech has definitively stopped (transcription should arrive soon).
+        if (_translationInFlight) break;
+        // Only switch to translating when we actually have accumulated text;
+        // otherwise stay on listening so silence/noise doesn't stall the UI.
         if (_transcriptAccumulator.isNotEmpty) {
+          _setStatus(ConversationStatus.translating);
+          _transcriptBuffer.clear();
           _transcriptDebounce?.cancel();
           _transcriptDebounce = Timer(
             Duration(
@@ -382,28 +454,46 @@ class ConversationController extends StateNotifier<ConversationState> {
               var full = _transcriptAccumulator.toString().trim();
               _transcriptAccumulator.clear();
               full = _cleanInputTranscript(full);
-              if (full.isNotEmpty) _triggerTranslation(full);
+              if (full.isNotEmpty &&
+                  !TranslationTextCleanup.isNoiseTranscript(full) &&
+                  !_translationInFlight) {
+                _triggerTranslation(full);
+              } else if (!_translationInFlight && state.isSessionActive) {
+                _setStatus(ConversationStatus.listening);
+              }
             },
           );
         }
         break;
 
       case GrokServerEventType.inputAudioTranscriptionCompleted:
-        if (event.detectedLanguage != null) {
-          _updateDetectedLanguage(event.detectedLanguage!);
-        }
         final rawText = (event.raw?['transcript'] as String? ??
                 (event.raw?['transcription'] as Map?)
                     ?.cast<String, dynamic>()['text'] as String? ??
                 '')
             .trim();
 
-        if (rawText.isEmpty || _translationInFlight) break;
+        if (_translationInFlight) break;
+
+        // Ignore empty or noise-only Whisper hallucinations (e.g. "[Music]").
+        if (TranslationTextCleanup.isNoiseTranscript(rawText)) {
+          if (state.status == ConversationStatus.translating &&
+              state.isSessionActive) {
+            _setStatus(ConversationStatus.listening);
+          }
+          break;
+        }
+
         // Drop transcriptions that arrive during the post-playback echo window.
         if (state.appMode == AppMode.translator &&
             (_postPlaybackTimer?.isActive ?? false)) {
           _log.d('Post-playback echo suppressed: "$rawText"');
           break;
+        }
+
+        if (event.detectedLanguage != null &&
+            event.detectedLanguage!.trim().isNotEmpty) {
+          _recordDetectedLanguage(event.detectedLanguage!);
         }
 
         if (state.appMode == AppMode.subtitles) {
@@ -413,25 +503,18 @@ class ConversationController extends StateNotifier<ConversationState> {
           _transcriptAccumulator.write(rawText);
         } else {
           // Translator: accumulate across multi-commit phrases with dedup.
-          // Three cases:
-          //   (1) exact dup          → skip
-          //   (2) new is subset      → skip (accumulated is more complete)
-          //   (3) new is superset    → replace (so we don't get "Yeah Yeah yeah.")
-          //   (4) genuinely new text → append
           final accumulated = _transcriptAccumulator.toString().trim();
-          if (accumulated == rawText) break;                                // (1)
-          if (accumulated.isNotEmpty && accumulated.endsWith(rawText)) break; // (2)
+          if (accumulated == rawText) break;
+          if (accumulated.isNotEmpty && accumulated.endsWith(rawText)) break;
           if (accumulated.isNotEmpty && rawText.startsWith(accumulated)) {
-            _transcriptAccumulator.clear(); // (3) replace
+            _transcriptAccumulator.clear();
           }
-          _transcriptAccumulator // (4)
+          _transcriptAccumulator
             ..write(_transcriptAccumulator.isNotEmpty ? ' ' : '')
             ..write(rawText);
         }
 
         _transcriptDebounce?.cancel();
-        // Subtitles: 500 ms. Translator: 700 ms (was 1200 ms — tightened
-        // now that the architecture no longer needs the full accumulation window).
         _transcriptDebounce = Timer(
           Duration(
               milliseconds:
@@ -440,7 +523,9 @@ class ConversationController extends StateNotifier<ConversationState> {
             var full = _transcriptAccumulator.toString().trim();
             _transcriptAccumulator.clear();
             full = _cleanInputTranscript(full);
-            if (full.isNotEmpty && !_translationInFlight) {
+            if (full.isNotEmpty &&
+                !TranslationTextCleanup.isNoiseTranscript(full) &&
+                !_translationInFlight) {
               _triggerTranslation(full);
             }
           },
@@ -451,10 +536,13 @@ class ConversationController extends StateNotifier<ConversationState> {
         _setStatus(ConversationStatus.translating);
         _responseMessageAdded = false;
         _translatorTranscriptDoneHandled = false;
+        _audioPlaybackStarted = false;
+        _transcriptBuffer.clear();
         break;
 
       case GrokServerEventType.responseAudioDelta:
         if (event.audioDelta != null && event.audioDelta!.isNotEmpty) {
+          _audioPlaybackStarted = true;
           if (state.status != ConversationStatus.speaking) {
             _player.beginBuffering();
             _setStatus(ConversationStatus.speaking);
@@ -483,8 +571,7 @@ class ConversationController extends StateNotifier<ConversationState> {
       case GrokServerEventType.responseAudioTranscriptDone:
         if (_translatorTranscriptDoneHandled) break;
         _translatorTranscriptDoneHandled = true;
-        final rawDone =
-            event.transcriptText ?? _transcriptBuffer.toString();
+        final rawDone = event.transcriptText ?? _transcriptBuffer.toString();
         final text = TranslationTextCleanup.deduplicateRepeatedPhrase(
           rawDone.trim(),
         );
@@ -504,24 +591,28 @@ class ConversationController extends StateNotifier<ConversationState> {
       // Text-only response (Subtitles mode): stream translated text directly.
       case GrokServerEventType.responseTextDelta:
         if (event.transcriptDelta != null) {
-          _transcriptBuffer.write(event.transcriptDelta);
+          final merged = TranslationTextCleanup.appendTranscriptDelta(
+            _transcriptBuffer.toString(),
+            event.transcriptDelta!,
+          );
+          _transcriptBuffer
+            ..clear()
+            ..write(merged);
           // Strip the LANG:[code] prefix while streaming — hide it until the
           // full code is received, then show only the translated text.
-          final raw = _transcriptBuffer.toString();
           final langPrefixMatch =
-              RegExp(r'^LANG:[a-zA-Z]{2,3}\s+').firstMatch(raw);
+              RegExp(r'^LANG:[a-zA-Z]{2,3}\s+').firstMatch(merged);
           final visible = langPrefixMatch != null
-              ? raw.substring(langPrefixMatch.end)
-              : raw.startsWith('LANG:')
+              ? merged.substring(langPrefixMatch.end)
+              : merged.startsWith('LANG:')
                   ? ''
-                  : raw;
+                  : merged;
           state = state.copyWith(partialTranscript: visible);
         }
         break;
 
       case GrokServerEventType.responseTextDone:
-        final textDone =
-            event.transcriptText ?? _transcriptBuffer.toString();
+        final textDone = event.transcriptText ?? _transcriptBuffer.toString();
         if (textDone.isNotEmpty && !_responseMessageAdded) {
           if (_addMessage(textDone)) _responseMessageAdded = true;
         }
@@ -530,7 +621,6 @@ class ConversationController extends StateNotifier<ConversationState> {
         break;
 
       case GrokServerEventType.responseDone:
-        // Translator commits on audio transcript + audio.done — never here.
         if (state.appMode == AppMode.subtitles &&
             !_responseMessageAdded &&
             _transcriptBuffer.isNotEmpty) {
@@ -541,44 +631,47 @@ class ConversationController extends StateNotifier<ConversationState> {
           state = state.copyWith(partialTranscript: '');
         }
         _transcriptBuffer.clear();
+
         if (state.appMode == AppMode.translator &&
             _pendingTranslatedText != null &&
             !_translatorMessageCommitted) {
           unawaited(_flushTranslatorCommit());
         }
         _responseMessageAdded = false;
-        // Accumulated text for THIS turn is done — clear it so a new
-        // utterance starts fresh. Do NOT call clearConversationHistory() here:
-        // it is called at the start of the NEXT requestTranslation(), by which
-        // point transcription is guaranteed complete. Calling it here risks
-        // deleting a VAD item that is mid-transcription if the user speaks
-        // while the current response is still being generated.
         _transcriptAccumulator.clear();
         _transcriptDebounce?.cancel();
 
         if (state.appMode == AppMode.subtitles) {
-          // Text-only: no audio playback, release the lock immediately.
           _translationInFlight = false;
           _resetToListening();
+        } else if (!_audioPlaybackStarted &&
+            !_player.hasBufferedAudio &&
+            !_player.isPlaying) {
+          // Guard against deadlock when a translator response returns text
+          // without any audio (playing=false will never fire in that case).
+          _translationInFlight = false;
+          _lastTranslatedText = null;
+          if (state.isSessionActive) {
+            _setStatus(ConversationStatus.listening);
+          }
         }
-        // Translator: _translationInFlight is released by the playing=false
-        // listener after audio finishes — not here.
         break;
 
       case GrokServerEventType.error:
         final errMsg = event.errorMessage ?? 'Unknown API error';
-        final isNonCritical = errMsg.toLowerCase().contains('not found') ||
-            errMsg.toLowerCase().contains('no response') ||
-            errMsg.toLowerCase().contains('cancel');
+        final lowerErr = errMsg.toLowerCase();
+        final isNonCritical = lowerErr.contains('not found') ||
+            lowerErr.contains('no response') ||
+            lowerErr.contains('cancel');
         if (isNonCritical) {
+          // Do NOT reset _translationInFlight here: a harmless delete/cancel
+          // error from an earlier turn can arrive while a new response is
+          // legitimately in flight.
           _log.w('Non-critical API error (suppressed): $errMsg');
-          // Ensure the session returns to listening regardless of mode so it
-          // doesn't silently deadlock with _translationInFlight stuck true.
-          _resetToListening();
         } else {
-          // Also release the in-flight lock on hard errors so the session
-          // can be restarted cleanly without requiring endSession().
           _translationInFlight = false;
+          _ignoringAbortedResponse = false;
+          _audioPlaybackStarted = false;
           _setError(errMsg);
         }
         break;
@@ -595,9 +688,9 @@ class ConversationController extends StateNotifier<ConversationState> {
   /// response as committed yet).
   bool _addMessage(String translatedText) {
     final speaker = _pendingSpeaker ?? Speaker.user1;
-    final from = _pendingFrom ?? (state.languageConfig?.lang1Name ?? 'Language 1');
+    var from = _pendingFrom ?? (state.languageConfig?.lang1Name ?? 'Language 1');
     final to = _pendingTo ?? (state.languageConfig?.lang2Name ?? 'Language 2');
-    final original = _pendingTranscript ?? '';
+    final original = _cleanInputTranscript(_pendingTranscript ?? '');
 
     // Extract LANG:[code] prefix the model adds in Subtitles mode.
     String textForSanitization = translatedText.trim();
@@ -606,15 +699,16 @@ class ConversationController extends StateNotifier<ConversationState> {
       if (wsIdx > 5) {
         final code = textForSanitization.substring(5, wsIdx);
         if (code.length <= 3) {
-          if (state.detectedLang1 == null) {
-            _updateDetectedLanguage(code.toLowerCase());
-          }
+          final detectedName = _languageNameFromIso(code);
+          from = detectedName;
+          _recordDetectedLanguage(code);
           textForSanitization = textForSanitization.substring(wsIdx).trimLeft();
         }
       }
     }
 
     final sanitized = _sanitizeTranslation(textForSanitization);
+    if (sanitized.isEmpty) return true;
 
     if (!_strictRetryUsed &&
         TranslationGuard.shouldRetryStrict(
@@ -654,14 +748,10 @@ class ConversationController extends StateNotifier<ConversationState> {
       timestamp: DateTime.now(),
     );
 
-    // Associate any pending WAV (built in finishAndPlay) with this message so
-    // the user can replay it later. The pending reference is cleared here to
-    // avoid holding it in both the cache and the AudioPlayerService.
     final wav = _player.pendingWav;
     if (wav != null) {
       _audioCache[msg.id] = wav;
       _player.clearPendingWav();
-      // Keep the cache bounded — drop the oldest entry when over 50 messages.
       if (_audioCache.length > 50) {
         _audioCache.remove(_audioCache.keys.first);
       }
@@ -676,13 +766,19 @@ class ConversationController extends StateNotifier<ConversationState> {
 
   /// Discard a bad model response (assistant drift) before a strict retry.
   void _abortBadTranslationResponse() {
-    // Mark handled so a trailing response.done cannot commit duplicate text.
     _responseMessageAdded = true;
+    _ignoringAbortedResponse = true;
     _pendingTranslatedText = null;
     _translatorTranscriptDoneHandled = true;
+    _audioPlaybackStarted = false;
     _transcriptBuffer.clear();
     _player.clearPendingWav();
-    unawaited(_player.stop());
+
+    // Suppress playing=false idle reset so the retry stays locked in-flight.
+    _suppressPlayerIdleReset = true;
+    unawaited(_player.stop().whenComplete(() {
+      _suppressPlayerIdleReset = false;
+    }));
     _api.cancelResponse();
     state = state.copyWith(partialTranscript: '');
     if (state.appMode == AppMode.translator) {
@@ -697,6 +793,7 @@ class ConversationController extends StateNotifier<ConversationState> {
     final sanitized = TranslationTextCleanup.deduplicateRepeatedPhrase(
       _sanitizeTranslation(translatedText.trim()),
     );
+    if (sanitized.isEmpty) return true;
 
     if (!_strictRetryUsed &&
         TranslationGuard.shouldRetryStrict(
@@ -733,7 +830,6 @@ class ConversationController extends StateNotifier<ConversationState> {
     _translatorMessageCommitted = true;
     final text = _pendingTranslatedText!;
     if (!_player.hasBufferedAudio && _player.pendingWav == null) {
-      // Text arrived but no audio — still show the translation.
       _log.w('Translator response had no audio; showing text only.');
     }
     _finalizePendingLanguages(
@@ -783,17 +879,22 @@ class ConversationController extends StateNotifier<ConversationState> {
   void _retryTranslationStrict() {
     final transcript = _pendingTranscript?.trim();
     if (transcript == null || transcript.isEmpty) {
+      _ignoringAbortedResponse = false;
       _translationInFlight = false;
       _resetToListening();
       return;
     }
 
-    final fromLang = _pendingFrom ?? (state.languageConfig?.lang1Name ?? 'Language 1');
-    final toLang = _pendingTo ?? (state.languageConfig?.lang2Name ?? 'Language 2');
+    final fromLang =
+        _pendingFrom ?? (state.languageConfig?.lang1Name ?? 'Language 1');
+    final toLang =
+        _pendingTo ?? (state.languageConfig?.lang2Name ?? 'Language 2');
     final textOnly = state.appMode == AppMode.subtitles;
     _responseMessageAdded = false;
     _pendingTranslatedText = null;
     _translatorMessageCommitted = false;
+    _translatorTranscriptDoneHandled = false;
+    _audioPlaybackStarted = false;
     _translationInFlight = true;
     _log.i('[STRICT RETRY ${textOnly ? "subtitle" : "voice"} '
         '$fromLang → $toLang] "$transcript"');
@@ -805,6 +906,8 @@ class ConversationController extends StateNotifier<ConversationState> {
       toLanguage: toLang,
       textOnly: textOnly,
       myLanguage: fromLang == 'auto' ? myLang : null,
+      pairLang1: _pendingPairLang1,
+      pairLang2: _pendingPairLang2,
       strict: true,
     );
   }
@@ -844,16 +947,26 @@ class ConversationController extends StateNotifier<ConversationState> {
   /// Called once we have a full transcript — fires one translation request.
   ///
   /// Both Translator and Subtitles modes call this method.
-  ///   Translator: audio + text response, bidirectional speaker alternation.
+  ///   Translator: audio + text response, language-aware routing.
   ///   Subtitles:  text-only response, always FROM detected lang TO target.
   void _triggerTranslation(String transcript) {
     transcript = _cleanInputTranscript(transcript);
-    if (transcript.isEmpty) return;
-    _applyTranscriptLanguageHint(transcript);
+    if (transcript.isEmpty ||
+        TranslationTextCleanup.isNoiseTranscript(transcript)) {
+      return;
+    }
 
-    // Backstop: if the accumulator dedup lets the same text through twice
-    // (e.g. a race between the speechStopped shortcut and the 1200 ms timer),
-    // silently drop the second call rather than firing a duplicate request.
+    // Heuristic hint overrides Whisper language metadata for THIS utterance.
+    final hintCode = TranscriptLanguageHint.inferIsoCode(transcript);
+    if (hintCode != null) {
+      _log.i('Transcript language hint: $hintCode for "$transcript"');
+      _recordDetectedLanguage(hintCode);
+    }
+
+    final utteranceLang = _utteranceDetectedLang;
+    _utteranceDetectedLang = null; // consume once per utterance
+
+    // Backstop against duplicate calls for the same utterance.
     if (transcript == _lastTranslatedText) {
       _log.d('Duplicate transcript suppressed: "$transcript"');
       return;
@@ -864,101 +977,117 @@ class ConversationController extends StateNotifier<ConversationState> {
     final textOnly = state.appMode == AppMode.subtitles;
     final myLang = _prefs.getMyLanguageName();
 
-    final String fromLang;
-    final String toLang;
-    final Speaker speaker;
+    String fromLang;
+    String toLang;
+    Speaker speaker;
+    String? pairLang1;
+    String? pairLang2;
 
     if (state.appMode == AppMode.subtitles) {
-      fromLang = state.detectedLang1 ?? _prefs.getMyLanguageName();
-      toLang = cfg.autoDetect ? _prefs.getMyLanguageName() : cfg.lang2Name;
+      fromLang = utteranceLang ?? '';
+      toLang = cfg.autoDetect ? myLang : cfg.lang2Name;
       speaker = Speaker.user1;
 
-      // When the detected language matches the target there is nothing to
-      // translate. Show the raw transcript directly and skip the model call —
-      // avoids "I appreciate that." / "Sure!" commentary from the model when
-      // it is asked to translate English → English.
-      if (state.detectedLang1 != null &&
-          state.detectedLang1!.toLowerCase() == toLang.toLowerCase()) {
-        _pendingFrom = fromLang;
+      // Only skip the model call when THIS utterance was explicitly identified
+      // as already being in the target language.
+      if (utteranceLang != null &&
+          TranslationGuard.languageNamesMatch(utteranceLang, toLang)) {
+        _pendingFrom = utteranceLang;
         _pendingTo = toLang;
         _pendingSpeaker = speaker;
+        _pendingTranscript = transcript;
         _addMessage(transcript);
         _resetToListening();
         return;
       }
     } else if (cfg.autoDetect) {
-      if (state.detectedLang1 == null) {
-        // ── Pre-detection: neither speaker's language is confirmed yet ───────
-        final isForwardTurn = _translateForward;
-        if (isForwardTurn) {
+      final partnerLang = _knownPartnerLanguage(myLang);
+
+      if (utteranceLang != null &&
+          !TranslationGuard.languageNamesMatch(utteranceLang, myLang)) {
+        // Foreign speech detected → always translate into myLang.
+        fromLang = utteranceLang;
+        toLang = myLang;
+        speaker = Speaker.user2;
+      } else if (utteranceLang != null &&
+          TranslationGuard.languageNamesMatch(utteranceLang, myLang)) {
+        // User spoke their own language (myLang).
+        if (partnerLang != null) {
+          fromLang = myLang;
+          toLang = partnerLang;
+          speaker = Speaker.user1;
+        } else {
+          // No partner language known yet — do NOT guess German or trigger
+          // assistant mode. Prompt the user gracefully.
+          _lastTranslatedText = null;
+          state = state.copyWith(
+            partialTranscript:
+                'Tap "Auto" above or let the other speaker talk first',
+          );
+          _setStatus(ConversationStatus.listening);
+          return;
+        }
+      } else {
+        // Utterance language unknown (e.g. Whisper omitted language metadata).
+        if (partnerLang != null) {
+          // Both myLang and partnerLang are known — let the model route
+          // strictly between those two languages.
           fromLang = 'auto';
           toLang = myLang;
-          speaker = Speaker.user1;
+          pairLang1 = myLang;
+          pairLang2 = partnerLang;
+          speaker = Speaker.user2;
         } else {
-          fromLang = myLang;
-          toLang = _partnerLanguageName(myLang);
+          // First utterance before any partner language is known — let the
+          // strict biDir prompt translate foreign speech → myLang.
+          fromLang = 'auto';
+          toLang = myLang;
           speaker = Speaker.user2;
         }
-        _translateForward = !_translateForward;
-
-        // Previously skipped the first forward-biDir turn to avoid assistant
-        // mode. With the new architecture (transcript in response.create
-        // instructions, not conversation.item.create), this skip is no longer
-        // needed — the model receives a command, not a chat message, so it
-        // cannot drift into assistant mode regardless of input language.
-      } else {
-        // ── Post-detection: use activeSpeaker set by _updateDetectedLanguage ─
-        // activeSpeaker is Speaker.user1 when the current input matches
-        // detectedLang1, Speaker.user2 when it matches detectedLang2.
-        final d1 = state.detectedLang1!;
-        final d2 = state.detectedLang2 ??
-            (d1.toLowerCase() == 'english' ? 'French' : 'English');
-
-        if (state.activeSpeaker == Speaker.user2) {
-          fromLang = d2; toLang = myLang; speaker = Speaker.user2;
-        } else {
-          fromLang = d1;
-          toLang = TranslationGuard.languageNamesMatch(d1, myLang)
-              ? (state.detectedLang2 ?? _partnerLanguageName(myLang))
-              : myLang;
-          speaker = Speaker.user1;
-        }
-        // Sync _translateForward to match reality so barge-in / reconnect
-        // keep the right direction.
-        _translateForward = speaker == Speaker.user1 ? false : true;
       }
     } else {
-      // Translator fixed-language: alternate speakers.
-      if (_translateForward) {
-        fromLang = cfg.lang1Name; toLang = cfg.lang2Name; speaker = Speaker.user1;
+      // Fixed language pair (e.g. English ↔ French).
+      // Use detected language when available so speaking French first or
+      // speaking twice in a row always translates in the RIGHT direction.
+      if (utteranceLang != null &&
+          TranslationGuard.languageNamesMatch(utteranceLang, cfg.lang1Name)) {
+        fromLang = cfg.lang1Name;
+        toLang = cfg.lang2Name;
+        speaker = Speaker.user1;
+      } else if (utteranceLang != null &&
+          TranslationGuard.languageNamesMatch(utteranceLang, cfg.lang2Name)) {
+        fromLang = cfg.lang2Name;
+        toLang = cfg.lang1Name;
+        speaker = Speaker.user2;
       } else {
-        fromLang = cfg.lang2Name; toLang = cfg.lang1Name; speaker = Speaker.user2;
-      }
-      _translateForward = !_translateForward;
-    }
-
-    // Never call the model with identical from/to in translator mode.
-    if (!textOnly &&
-        cfg.autoDetect &&
-        (fromLang == 'auto' ||
-            TranslationGuard.languageNamesMatch(fromLang, toLang))) {
-      toLang = _partnerLanguageName(myLang);
-      if (fromLang == 'auto') {
-        fromLang = state.detectedLang1 ?? myLang;
+        // Language wasn't confidently identified — let the model choose
+        // strictly between cfg.lang1Name and cfg.lang2Name instead of blindly
+        // forcing the wrong direction.
+        fromLang = cfg.lang1Name;
+        toLang = cfg.lang2Name;
+        pairLang1 = cfg.lang1Name;
+        pairLang2 = cfg.lang2Name;
+        speaker = Speaker.user1;
       }
     }
 
     _pendingSpeaker = speaker;
     _pendingTranscript = transcript;
+    _pendingPairLang1 = pairLang1;
+    _pendingPairLang2 = pairLang2;
     _finalizePendingLanguages(transcript, fromLang, toLang, myLang);
     _pendingTranslatedText = null;
     _translatorMessageCommitted = false;
     _translatorTranscriptDoneHandled = false;
+    _audioPlaybackStarted = false;
     _responseMessageAdded = false;
     _strictRetryUsed = false;
     _translationInFlight = true;
+    _setStatus(ConversationStatus.translating);
 
-    _log.i('[${textOnly ? "subtitle" : "voice"} $fromLang → $toLang] "$transcript"');
+    _log.i('[${textOnly ? "subtitle" : "voice"} '
+        '${pairLang1 != null ? "$pairLang1↔$pairLang2" : "$fromLang → $toLang"}] '
+        '"$transcript"');
 
     _api.requestTranslation(
       transcript: transcript,
@@ -966,19 +1095,16 @@ class ConversationController extends StateNotifier<ConversationState> {
       toLanguage: toLang,
       textOnly: textOnly,
       myLanguage: fromLang == 'auto' ? myLang : null,
+      pairLang1: pairLang1,
+      pairLang2: pairLang2,
     );
-
-    // Save for the next call's context (used by the reverse-direction biDir)
-    _previousOriginalText = transcript;
   }
 
   /// Remove any prompt framing the model may echo back verbatim.
   String _sanitizeTranslation(String text) {
     var cleaned = text;
-    // Strip LANG:[code] markers wherever they appear in the string.
-    // The model sometimes places them mid-output ("Heh LANG:en Heh") instead
-    // of always at the start, so a global replace is safer than ^-anchored.
     cleaned = cleaned.replaceAll(RegExp(r'LANG:[a-zA-Z]{2,5}\s*'), '');
+    cleaned = cleaned.replaceAll(RegExp(r'</?utterance>', caseSensitive: false), '');
     cleaned = cleaned.replaceAll(RegExp(r'\s+[Ee][Nn][Dd]\s*$'), '');
     cleaned = cleaned.replaceAll(RegExp(r'^SUBTITLE_TASK\s*\|[^\n]*\n?', multiLine: true), '');
     cleaned = cleaned.replaceAll(RegExp(r'^TRANSLATE\s*\|[^\n]*\n?', multiLine: true), '');
@@ -999,21 +1125,32 @@ class ConversationController extends StateNotifier<ConversationState> {
     String toLang,
     String myLang,
   ) {
+    final cfg = state.languageConfig;
     final inferredCode = TranscriptLanguageHint.inferIsoCode(transcript);
     if (inferredCode != null) {
-      _pendingFrom = _languageNameFromIso(inferredCode);
-      _pendingTo = myLang;
+      final inferredName = _languageNameFromIso(inferredCode);
+      _pendingFrom = inferredName;
+      if (cfg != null && !cfg.autoDetect) {
+        _pendingTo =
+            TranslationGuard.languageNamesMatch(inferredName, cfg.lang1Name)
+                ? cfg.lang2Name
+                : cfg.lang1Name;
+      } else {
+        _pendingTo = myLang;
+      }
       return;
     }
 
-    var from = fromLang == 'auto' ? (state.detectedLang1 ?? myLang) : fromLang;
+    var from = fromLang == 'auto'
+        ? (_knownPartnerLanguage(myLang) ?? 'Detected')
+        : fromLang;
     var to = toLang;
 
     if (TranslationGuard.languageNamesMatch(from, to)) {
       if (!TranslationGuard.languageNamesMatch(from, myLang)) {
         to = myLang;
       } else {
-        from = _partnerLanguageName(myLang);
+        from = _knownPartnerLanguage(myLang) ?? 'Detected';
         to = myLang;
       }
     }
@@ -1032,33 +1169,39 @@ class ConversationController extends StateNotifier<ConversationState> {
         .name;
   }
 
-  /// Map ISO-639-1 code → display name + flag using the supported languages list.
-  void _updateDetectedLanguage(String isoCode) {
+  /// Record the language detected for the current utterance and update the
+  /// session's detected language pills consistently (`detectedLang1` = myLang,
+  /// `detectedLang2` = partner language in auto-detect mode).
+  void _recordDetectedLanguage(String isoCode) {
     final code = isoCode.toLowerCase().split('-').first;
+    if (code.isEmpty || code == 'auto') return;
+
     final match = kSupportedLanguages.firstWhere(
       (l) => l.code == code,
       orElse: () => SupportedLanguage(code, _capitalize(code), '🌐'),
     );
+    _utteranceDetectedLang = match.name;
 
-    if (state.detectedLang1 == null) {
+    final myLang = _prefs.getMyLanguageName();
+    final myCode = _prefs.getMyLanguageCode();
+    final myMatch = kSupportedLanguages.firstWhere(
+      (l) => l.code == myCode,
+      orElse: () => SupportedLanguage(myCode, myLang, '🌐'),
+    );
+
+    if (TranslationGuard.languageNamesMatch(match.name, myLang)) {
       state = state.copyWith(
-        detectedLang1: match.name,
-        detectedLang1Flag: match.flag,
+        detectedLang1: myMatch.name,
+        detectedLang1Flag: myMatch.flag,
         activeSpeaker: Speaker.user1,
-      );
-    } else if (match.name == state.detectedLang1) {
-      state = state.copyWith(activeSpeaker: Speaker.user1);
-    } else if (state.detectedLang2 == null) {
-      state = state.copyWith(
-        detectedLang2: match.name,
-        detectedLang2Flag: match.flag,
-        activeSpeaker: Speaker.user2,
       );
     } else {
       state = state.copyWith(
-        activeSpeaker: match.name == state.detectedLang2
-            ? Speaker.user2
-            : Speaker.user1,
+        detectedLang1: state.detectedLang1 ?? myMatch.name,
+        detectedLang1Flag: state.detectedLang1Flag ?? myMatch.flag,
+        detectedLang2: match.name,
+        detectedLang2Flag: match.flag,
+        activeSpeaker: Speaker.user2,
       );
     }
   }
@@ -1066,17 +1209,9 @@ class ConversationController extends StateNotifier<ConversationState> {
   String _capitalize(String s) =>
       s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
 
-  /// Override Whisper language metadata using obvious words in the transcript.
-  void _applyTranscriptLanguageHint(String transcript) {
-    final code = TranscriptLanguageHint.inferIsoCode(transcript);
-    if (code != null) {
-      _log.i('Transcript language hint: $code for "$transcript"');
-      _updateDetectedLanguage(code);
-    }
-  }
-
-  /// Best-effort partner language when auto-detect has only heard one side so far.
-  String _partnerLanguageName(String myLang) {
+  /// Returns the partner language if one has been detected or configured,
+  /// or `null` if no non-[myLang] partner language is known yet.
+  String? _knownPartnerLanguage(String myLang) {
     final d2 = state.detectedLang2;
     if (d2 != null && !TranslationGuard.languageNamesMatch(d2, myLang)) {
       return d2;
@@ -1091,7 +1226,7 @@ class ConversationController extends StateNotifier<ConversationState> {
         !TranslationGuard.languageNamesMatch(cfg.lang2Name, myLang)) {
       return cfg.lang2Name;
     }
-    return myLang.toLowerCase() == 'english' ? 'German' : 'English';
+    return null;
   }
 
   /// Called when session.updated is received — starts the mic now that the
@@ -1128,6 +1263,8 @@ class ConversationController extends StateNotifier<ConversationState> {
   void _resetToListening() {
     if (!state.isSessionActive) return;
     _translationInFlight = false;
+    _ignoringAbortedResponse = false;
+    _audioPlaybackStarted = false;
     _lastTranslatedText = null; // allow same phrase on the next utterance
     _transcriptBuffer.clear();
     state = state.copyWith(partialTranscript: '');
