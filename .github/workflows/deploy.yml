@@ -28,11 +28,20 @@ jobs:
         working-directory: grok_translate
         run: flutter pub get
 
+      - name: Analyze
+        working-directory: grok_translate
+        run: flutter analyze
+
+      - name: Run unit tests
+        working-directory: grok_translate
+        run: flutter test
+
       - name: Build web
         working-directory: grok_translate
         run: flutter build web --release
 
       - name: Deploy to Cloudflare Pages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
