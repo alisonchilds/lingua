@@ -298,8 +298,7 @@ class _BabelfishAppBar extends StatelessWidget implements PreferredSizeWidget {
             tooltip: faceToFaceMode
                 ? 'Exit face-to-face split view'
                 : 'Face-to-face split view',
-            icon: Icon(
-              Icons.splitscreen_rounded,
+            icon: _SplitScreenIcon(
               color: faceToFaceMode ? AppTheme.magenta : Colors.white70,
             ),
           ),
@@ -319,6 +318,69 @@ class _BabelfishAppBar extends StatelessWidget implements PreferredSizeWidget {
       ],
     );
   }
+}
+
+/// Custom split-screen icon: outlined (line) pane on top, filled pane on bottom.
+class _SplitScreenIcon extends StatelessWidget {
+  const _SplitScreenIcon({required this.color});
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 22,
+      height: 22,
+      child: CustomPaint(painter: _SplitScreenIconPainter(color)),
+    );
+  }
+}
+
+class _SplitScreenIconPainter extends CustomPainter {
+  _SplitScreenIconPainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const strokeWidth = 1.8;
+    const halfStroke = strokeWidth / 2;
+    const hPad = 2.0;
+    const vPad = 2.5;
+    const gap = 2.6;
+    const radius = Radius.circular(2.5);
+
+    final paneWidth = size.width - hPad * 2;
+    final paneHeight = (size.height - vPad * 2 - gap) / 2;
+
+    // Top pane — outlined (line version), inset by halfStroke so outer bounds match
+    final topRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(
+        hPad + halfStroke,
+        vPad + halfStroke,
+        paneWidth - strokeWidth,
+        paneHeight - strokeWidth,
+      ),
+      const Radius.circular(2.0),
+    );
+    final strokePaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth;
+    canvas.drawRRect(topRect, strokePaint);
+
+    // Bottom pane — solid fill version
+    final bottomRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(hPad, vPad + paneHeight + gap, paneWidth, paneHeight),
+      radius,
+    );
+    final fillPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+    canvas.drawRRect(bottomRect, fillPaint);
+  }
+
+  @override
+  bool shouldRepaint(_SplitScreenIconPainter oldDelegate) =>
+      oldDelegate.color != color;
 }
 
 // ── Translate tab ──────────────────────────────────────────────────────────────
@@ -2101,6 +2163,37 @@ class _DiscoverTab extends StatefulWidget {
 
 class _DiscoverTabState extends State<_DiscoverTab> {
   int _selectedCategory = 0;
+  final _chipScrollController = ScrollController();
+  bool _showLeftFade = false;
+  bool _showRightFade = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _chipScrollController.addListener(_updateFades);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _updateFades());
+  }
+
+  @override
+  void dispose() {
+    _chipScrollController
+      ..removeListener(_updateFades)
+      ..dispose();
+    super.dispose();
+  }
+
+  void _updateFades() {
+    if (!_chipScrollController.hasClients) return;
+    final pos = _chipScrollController.position;
+    final left = pos.pixels > 2;
+    final right = pos.maxScrollExtent - pos.pixels > 2;
+    if (left != _showLeftFade || right != _showRightFade) {
+      setState(() {
+        _showLeftFade = left;
+        _showRightFade = right;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -2113,67 +2206,135 @@ class _DiscoverTabState extends State<_DiscoverTab> {
         Container(
           width: double.infinity,
           color: AppTheme.dark,
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+          padding: const EdgeInsets.only(bottom: 14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Tap any phrase to translate and speak it aloud.',
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.65),
-                  fontSize: 13,
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Text(
+                  'Tap any phrase to translate and speak it aloud.',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.65),
+                    fontSize: 13,
+                  ),
                 ),
               ),
               const SizedBox(height: 12),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: List.generate(_kPhraseCategories.length, (i) {
-                    final cat = _kPhraseCategories[i];
-                    final selected = i == _selectedCategory;
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: GestureDetector(
-                        onTap: () => setState(() => _selectedCategory = i),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: selected
-                                ? AppTheme.magenta
-                                : const Color(0xFF2C2C2E),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                cat.icon,
-                                size: 15,
-                                color: selected
-                                    ? Colors.white
-                                    : Colors.white70,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                cat.name,
-                                style: TextStyle(
+              NotificationListener<ScrollMetricsNotification>(
+                onNotification: (_) {
+                  _updateFades();
+                  return false;
+                },
+                child: Stack(
+                  children: [
+                    SingleChildScrollView(
+                      controller: _chipScrollController,
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
+                        children: List.generate(_kPhraseCategories.length, (i) {
+                          final cat = _kPhraseCategories[i];
+                          final selected = i == _selectedCategory;
+                          return Padding(
+                            padding: EdgeInsets.only(
+                              right: i == _kPhraseCategories.length - 1 ? 0 : 8,
+                            ),
+                            child: GestureDetector(
+                              onTap: () =>
+                                  setState(() => _selectedCategory = i),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 180),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 14, vertical: 8),
+                                decoration: BoxDecoration(
                                   color: selected
-                                      ? Colors.white
-                                      : Colors.white70,
-                                  fontWeight: selected
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
-                                  fontSize: 13,
+                                      ? AppTheme.magenta
+                                      : const Color(0xFF2C2C2E),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      cat.icon,
+                                      size: 15,
+                                      color: selected
+                                          ? Colors.white
+                                          : Colors.white70,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      cat.name,
+                                      style: TextStyle(
+                                        color: selected
+                                            ? Colors.white
+                                            : Colors.white70,
+                                        fontWeight: selected
+                                            ? FontWeight.w700
+                                            : FontWeight.w500,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ],
+                            ),
+                          );
+                        }),
+                      ),
+                    ),
+                    // Left edge scroll fade
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: 32,
+                      child: IgnorePointer(
+                        child: AnimatedOpacity(
+                          opacity: _showLeftFade ? 1.0 : 0.0,
+                          duration: const Duration(milliseconds: 150),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.centerLeft,
+                                end: Alignment.centerRight,
+                                colors: [
+                                  AppTheme.dark,
+                                  AppTheme.dark.withValues(alpha: 0.0),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    );
-                  }),
+                    ),
+                    // Right edge scroll fade
+                    Positioned(
+                      right: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: 40,
+                      child: IgnorePointer(
+                        child: AnimatedOpacity(
+                          opacity: _showRightFade ? 1.0 : 0.0,
+                          duration: const Duration(milliseconds: 150),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.centerRight,
+                                end: Alignment.centerLeft,
+                                colors: [
+                                  AppTheme.dark,
+                                  AppTheme.dark.withValues(alpha: 0.0),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
