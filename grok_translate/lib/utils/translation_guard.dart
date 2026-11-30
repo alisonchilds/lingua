@@ -210,6 +210,24 @@ class TranslationGuard {
     if (!targetIsArabic && _arabic.hasMatch(text)) return true;
     if (!targetIsHindi && _devanagari.hasMatch(text)) return true;
 
+    // Model echoed the source sentence AND appended the translation (e.g.
+    // "It could be blue and white striped. 青と白のストライプかもしれない。").
+    final targetIsNonLatin =
+        targetIsCjk || targetIsCyrillic || targetIsArabic || targetIsHindi;
+    if (targetIsNonLatin) {
+      final latinWords = RegExp(r'\b[a-zA-Z]{2,}\b').allMatches(text).length;
+      final hasNonLatinScript = _cjk.hasMatch(text) ||
+          _cyrillic.hasMatch(text) ||
+          _arabic.hasMatch(text) ||
+          _devanagari.hasMatch(text);
+      if (latinWords >= 5 && hasNonLatinScript) return true;
+    }
+    if (lowerOrig.length >= 12 &&
+        lower.length >= lowerOrig.length + 12 &&
+        lower.contains(lowerOrig)) {
+      return true;
+    }
+
     // Distinct Latin-script language greetings jammed together in one output
     // (e.g. "Bonjour. Hello." or "Hola. Bonjour.") when not present in input.
     var greetingLanguages = 0;

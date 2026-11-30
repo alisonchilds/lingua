@@ -16,6 +16,8 @@ class PreferencesService {
   static const _keySubtitlesEnabled = 'subtitles_enabled';
   static const _keyMyLanguageCode = 'my_language_code';
   static const _keyMyLanguageName = 'my_language_name';
+  static const _keySubtitleLanguageCode = 'subtitle_language_code';
+  static const _keySubtitleLanguageName = 'subtitle_language_name';
   static const _keyVoiceId = 'voice_id';
   static const _keySessionHistory = 'session_history_v1';
   static const _maxHistorySessions = 30;
@@ -79,6 +81,18 @@ class PreferencesService {
   Future<void> setMyLanguage(String code, String name) async {
     await _prefs.setString(_keyMyLanguageCode, code);
     await _prefs.setString(_keyMyLanguageName, name);
+  }
+
+  // Subtitles Target Language — independent from Translate's language pair.
+  // Defaults to My Language until explicitly changed on the Subtitles tab.
+  String getSubtitleLanguageCode() =>
+      _prefs.getString(_keySubtitleLanguageCode) ?? getMyLanguageCode();
+  String getSubtitleLanguageName() =>
+      _prefs.getString(_keySubtitleLanguageName) ?? getMyLanguageName();
+
+  Future<void> setSubtitleLanguage(String code, String name) async {
+    await _prefs.setString(_keySubtitleLanguageCode, code);
+    await _prefs.setString(_keySubtitleLanguageName, name);
   }
 
   // Session history (newest first, capped at _maxHistorySessions)

@@ -196,6 +196,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
             onToggleTheatreMode: () =>
                 setState(() => _subtitleTheatreMode = !_subtitleTheatreMode),
             onStart: _startSession,
+            subtitleLanguageListenable: controller.subtitleLanguageNotifier,
+            onSelectSubtitleLanguage: (lang) =>
+                controller.setSubtitleLanguage(lang.code, lang.name),
             isMutedListenable: controller.isMutedNotifier,
             micLevelListenable: controller.micLevelNotifier,
             onToggleMute: controller.toggleMute,
@@ -1535,7 +1538,7 @@ class _NavItem extends StatelessWidget {
 
 // ── Subtitles tab ──────────────────────────────────────────────────────────────
 
-class _SubtitlesTab extends ConsumerWidget {
+class _SubtitlesTab extends StatelessWidget {
   const _SubtitlesTab({
     required this.state,
     required this.scrollController,
@@ -1544,6 +1547,8 @@ class _SubtitlesTab extends ConsumerWidget {
     required this.onFontSizeDelta,
     required this.onToggleTheatreMode,
     required this.onStart,
+    required this.subtitleLanguageListenable,
+    required this.onSelectSubtitleLanguage,
     required this.isMutedListenable,
     required this.micLevelListenable,
     required this.onToggleMute,
@@ -1556,13 +1561,13 @@ class _SubtitlesTab extends ConsumerWidget {
   final ValueChanged<double> onFontSizeDelta;
   final VoidCallback onToggleTheatreMode;
   final VoidCallback onStart;
+  final ValueListenable<SupportedLanguage> subtitleLanguageListenable;
+  final ValueChanged<SupportedLanguage> onSelectSubtitleLanguage;
   final ValueListenable<bool> isMutedListenable;
   final ValueListenable<double> micLevelListenable;
   final VoidCallback onToggleMute;
 
-  void _pickTargetLanguage(BuildContext context, WidgetRef ref) {
-    final currentCode =
-        ref.read(preferencesServiceProvider).getMyLanguageCode();
+  void _pickTargetLanguage(BuildContext context, String currentCode) {
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -1573,18 +1578,15 @@ class _SubtitlesTab extends ConsumerWidget {
         showAuto: false,
         onSelect: (lang) {
           Navigator.of(ctx).pop();
-          ref
-              .read(conversationControllerProvider.notifier)
-              .setMyLanguage(lang.code, lang.name);
+          onSelectSubtitleLanguage(lang);
         },
       ),
     );
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final myLang = ref.read(preferencesServiceProvider).getMyLanguageName();
     final primaryTextColor =
         theatreMode ? Colors.white : const Color(0xFF1A1A1A);
     final secondaryTextColor = theatreMode
@@ -1604,9 +1606,12 @@ class _SubtitlesTab extends ConsumerWidget {
                 style: TextStyle(color: Colors.white60, fontSize: 13),
               ),
               const SizedBox(width: 8),
-              _Pill(
-                label: myLang,
-                onTap: () => _pickTargetLanguage(context, ref),
+              ValueListenableBuilder<SupportedLanguage>(
+                valueListenable: subtitleLanguageListenable,
+                builder: (_, subLang, __) => _Pill(
+                  label: '${subLang.flag} ${subLang.name}',
+                  onTap: () => _pickTargetLanguage(context, subLang.code),
+                ),
               ),
               const Spacer(),
               _HeaderIconBtn(

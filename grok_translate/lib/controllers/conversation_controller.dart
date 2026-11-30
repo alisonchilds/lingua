@@ -140,6 +140,10 @@ class ConversationController extends StateNotifier<ConversationState> {
   final ValueNotifier<String?> replayingMessageIdNotifier =
       ValueNotifier<String?>(null);
 
+  /// Target display language for Subtitles mode — kept independent from
+  /// Translate mode's language pair so changing one never corrupts the other.
+  late final ValueNotifier<SupportedLanguage> subtitleLanguageNotifier;
+
   DateTime? _sessionStartedAt;
   String? _pendingInitialPhrase;
 
@@ -216,6 +220,14 @@ class ConversationController extends StateNotifier<ConversationState> {
     final langCfg = _prefs.getLanguageConfig();
     final vadSettings = _prefs.getVadSettings();
     final subtitles = _prefs.getSubtitlesEnabled();
+    final subCode = _prefs.getSubtitleLanguageCode();
+    final subName = _prefs.getSubtitleLanguageName();
+    subtitleLanguageNotifier = ValueNotifier<SupportedLanguage>(
+      kSupportedLanguages.firstWhere(
+        (l) => l.code == subCode,
+        orElse: () => SupportedLanguage(subCode, subName, '🌐'),
+      ),
+    );
 
     state = state.copyWith(
       languageConfig: langCfg,
@@ -320,6 +332,7 @@ class ConversationController extends StateNotifier<ConversationState> {
       vadSettings: vadSettings,
       appMode: state.appMode,
       voiceId: _prefs.getVoiceId(),
+      subtitleTargetLanguage: subtitleLanguageNotifier.value.name,
     );
 
     _log.i('Session starting (${state.appMode.name}) — '
@@ -339,10 +352,13 @@ class ConversationController extends StateNotifier<ConversationState> {
     if (state.messages.isNotEmpty) {
       final cfg = state.languageConfig ?? const LanguageConfig();
       final myLang = _prefs.getMyLanguageName();
-      final l1 = cfg.lang1Name == 'Auto Detect' ? myLang : cfg.lang1Name;
-      final l2 = cfg.autoDetect
-          ? (state.detectedLang2 ?? 'Auto')
-          : cfg.lang2Name;
+      final isSubtitles = state.appMode == AppMode.subtitles;
+      final l1 = isSubtitles
+          ? 'Any'
+          : (cfg.lang1Name == 'Auto Detect' ? myLang : cfg.lang1Name);
+      final l2 = isSubtitles
+          ? subtitleLanguageNotifier.value.name
+          : (cfg.autoDetect ? (state.detectedLang2 ?? 'Auto') : cfg.lang2Name);
       await _history.addSession(
         ConversationSession(
           id: _uuid.v4(),
@@ -438,6 +454,20 @@ class ConversationController extends StateNotifier<ConversationState> {
     await setLanguageConfig(updated);
   }
 
+  /// Update the Subtitles target language independently of Translate's pair.
+  /// Applies immediately to an active Subtitles session.
+  Future<void> setSubtitleLanguage(String code, String name) async {
+    await _prefs.setSubtitleLanguage(code, name);
+    final match = kSupportedLanguages.firstWhere(
+      (l) => l.code == code,
+      orElse: () => SupportedLanguage(code, name, '🌐'),
+    );
+    subtitleLanguageNotifier.value = match;
+    if (state.isSessionActive && state.appMode == AppMode.subtitles) {
+      _applySessionSettingsIfActive();
+    }
+  }
+
   /// Toggle subtitle visibility (persisted).
   Future<void> toggleSubtitles() async {
     final newVal = !state.subtitlesEnabled;
@@ -480,6 +510,7 @@ class ConversationController extends StateNotifier<ConversationState> {
         silenceDurationMs: state.vadSilenceDurationMs,
       ),
       voiceId: voiceId ?? _prefs.getVoiceId(),
+      subtitleTargetLanguage: subtitleLanguageNotifier.value.name,
     );
   }
 
@@ -523,11 +554,13 @@ class ConversationController extends StateNotifier<ConversationState> {
           _api.cancelResponse();
           unawaited(_player.stop());
         }
-        // Subtitles: reset to listening and clear the previous translation's
-        // streamed text so the screen is clean before the new phrase arrives.
-        if (state.appMode == AppMode.subtitles) {
-          _resetToListening();
-        } else if (!_translationInFlight) {
+        // Only reset to listening when no translation is currently streaming;
+        // resetting mid-response in Subtitles mode would drop the in-flight
+        // lock and let back-to-back speech interleave two responses.
+        if (!_translationInFlight) {
+          if (state.appMode == AppMode.subtitles) {
+            state = state.copyWith(partialTranscript: '');
+          }
           _setStatus(ConversationStatus.listening);
         }
         break;
@@ -979,11 +1012,12 @@ class ConversationController extends StateNotifier<ConversationState> {
       return;
     }
 
+    final textOnly = state.appMode == AppMode.subtitles;
     final fromLang =
         _pendingFrom ?? (state.languageConfig?.lang1Name ?? 'Language 1');
-    final toLang =
-        _pendingTo ?? (state.languageConfig?.lang2Name ?? 'Language 2');
-    final textOnly = state.appMode == AppMode.subtitles;
+    final toLang = textOnly
+        ? subtitleLanguageNotifier.value.name
+        : (_pendingTo ?? (state.languageConfig?.lang2Name ?? 'Language 2'));
     _responseMessageAdded = false;
     _pendingTranslatedText = null;
     _translatorMessageCommitted = false;
@@ -1116,7 +1150,7 @@ class ConversationController extends StateNotifier<ConversationState> {
 
     if (state.appMode == AppMode.subtitles) {
       fromLang = utteranceLang ?? '';
-      toLang = cfg.autoDetect ? myLang : cfg.lang2Name;
+      toLang = subtitleLanguageNotifier.value.name;
       speaker = Speaker.user1;
 
       // Only skip the model call when THIS utterance was explicitly identified
@@ -1256,6 +1290,17 @@ class ConversationController extends StateNotifier<ConversationState> {
     String toLang,
     String myLang,
   ) {
+    // Subtitles mode always targets the Subtitles pill language — never let
+    // Translate mode's languageConfig overwrite _pendingTo.
+    if (state.appMode == AppMode.subtitles) {
+      final inferredCode = TranscriptLanguageHint.inferIsoCode(transcript);
+      _pendingFrom = inferredCode != null
+          ? _languageNameFromIso(inferredCode)
+          : (fromLang.isNotEmpty ? fromLang : 'Detected');
+      _pendingTo = subtitleLanguageNotifier.value.name;
+      return;
+    }
+
     final cfg = state.languageConfig;
     final inferredCode = TranscriptLanguageHint.inferIsoCode(transcript);
     if (inferredCode != null) {
@@ -1436,6 +1481,7 @@ class ConversationController extends StateNotifier<ConversationState> {
     isMutedNotifier.dispose();
     micLevelNotifier.dispose();
     replayingMessageIdNotifier.dispose();
+    subtitleLanguageNotifier.dispose();
     super.dispose();
   }
 }

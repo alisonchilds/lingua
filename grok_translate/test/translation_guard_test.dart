@@ -132,6 +132,33 @@ void main() {
         ),
         isFalse,
       );
+      // CJK output when target is French must be flagged
+      expect(
+        TranslationGuard.looksLikeMultilingualGarbage(
+          'レッド。ふむ。それは正しくないかもしれない。',
+          'French',
+          originalInput: 'Red. Hm. Maybe that isn\'t right.',
+        ),
+        isTrue,
+      );
+      // Bilingual English + Japanese echo-then-translate must be flagged
+      expect(
+        TranslationGuard.looksLikeMultilingualGarbage(
+          'It could be blue and white striped. Yeah. Yeah, red is too weird. 青と白のストライプかもしれない。うん。うん、赤は変すぎる。',
+          'Japanese',
+          originalInput: 'It could be blue and',
+        ),
+        isTrue,
+      );
+      // Clean Japanese translation with short acronym like "FBI" stays valid
+      expect(
+        TranslationGuard.looksLikeMultilingualGarbage(
+          '黒いタイ？それなら彼は小さなFBIエージェントみたいに見える。',
+          'Japanese',
+          originalInput: 'Black tie? Then he looks like a little FBI agent.',
+        ),
+        isFalse,
+      );
     });
 
     test('detects greeting chat not present in input', () {
