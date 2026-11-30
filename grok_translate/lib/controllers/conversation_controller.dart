@@ -133,10 +133,19 @@ class ConversationController extends StateNotifier<ConversationState> {
   /// Reactive mute toggle for active sessions without tearing down the socket.
   final ValueNotifier<bool> isMutedNotifier = ValueNotifier<bool>(false);
 
+  /// Reactive normalized microphone loudness (0.0 – 1.0) for visual meters.
+  final ValueNotifier<double> micLevelNotifier = ValueNotifier<double>(0.0);
+
+  /// ID of the message whose cached audio is currently being replayed, or null.
+  final ValueNotifier<String?> replayingMessageIdNotifier =
+      ValueNotifier<String?>(null);
+
   DateTime? _sessionStartedAt;
+  String? _pendingInitialPhrase;
 
   StreamSubscription? _apiEventSub;
   StreamSubscription? _micSub;
+  StreamSubscription? _micLevelSub;
   StreamSubscription? _connectionSub;
   StreamSubscription? _playerSub;
 
@@ -216,6 +225,13 @@ class ConversationController extends StateNotifier<ConversationState> {
     );
 
     _apiEventSub = _api.events.listen(_handleApiEvent);
+
+    _micLevelSub = _audio.micLevelStream.listen((level) {
+      // Smooth decay for a crisp, non-jittery UI meter.
+      final prev = micLevelNotifier.value;
+      final smoothed = level > prev ? level : (prev * 0.65 + level * 0.35);
+      micLevelNotifier.value = smoothed < 0.02 ? 0.0 : smoothed;
+    });
 
     // Track connection status and clear stuck in-flight state on disconnect.
     _connectionSub = _api.connectionStatus.listen((connected) {
@@ -340,7 +356,10 @@ class ConversationController extends StateNotifier<ConversationState> {
       );
     }
     _sessionStartedAt = null;
+    _pendingInitialPhrase = null;
     isMutedNotifier.value = false;
+    micLevelNotifier.value = 0.0;
+    replayingMessageIdNotifier.value = null;
     _audio.setMuted(false);
 
     _pendingSessionReady = false;
@@ -1011,12 +1030,49 @@ class ConversationController extends StateNotifier<ConversationState> {
   /// Whether [messageId] has cached audio that can be replayed.
   bool hasAudio(String messageId) => _audioCache.containsKey(messageId);
 
+  /// Whether a concrete partner language is configured or detected.
+  bool get hasPartnerLanguage {
+    final cfg = state.languageConfig ?? const LanguageConfig();
+    if (!cfg.autoDetect && cfg.lang2Code != 'auto') return true;
+    return _knownPartnerLanguage(_prefs.getMyLanguageName()) != null;
+  }
+
+  /// Translate and speak a Discover phrasebook item with one tap.
+  /// If a Translator session is already active & connected, fires right away;
+  /// otherwise starts a session and translates as soon as `session.updated` arrives.
+  Future<void> speakPhrase(String phrase) async {
+    final trimmed = phrase.trim();
+    if (trimmed.isEmpty) return;
+
+    if (state.appMode != AppMode.translator) {
+      if (state.isSessionActive) await endSession();
+      setAppMode(AppMode.translator);
+    }
+
+    if (state.isSessionActive && state.isConnected && !_translationInFlight) {
+      _utteranceDetectedLang = _prefs.getMyLanguageName();
+      _triggerTranslation(trimmed);
+    } else {
+      _pendingInitialPhrase = trimmed;
+      if (!state.isSessionActive) {
+        await startSession();
+      }
+    }
+  }
+
   /// Replay the audio for [messageId]. No-op if audio is unavailable or a
   /// translation is currently in flight.
   Future<void> replayMessage(String messageId) async {
     final wav = _audioCache[messageId];
     if (wav == null || _translationInFlight) return;
-    await _player.playWav(wav);
+    replayingMessageIdNotifier.value = messageId;
+    try {
+      await _player.playWav(wav);
+    } finally {
+      if (replayingMessageIdNotifier.value == messageId) {
+        replayingMessageIdNotifier.value = null;
+      }
+    }
   }
 
   /// Called once we have a full transcript — fires one translation request.
@@ -1317,6 +1373,14 @@ class ConversationController extends StateNotifier<ConversationState> {
       _api.appendAudio(b64chunk);
     });
     _log.i('Mic started after session.updated confirmed.');
+
+    // If the user tapped a Discover phrase while idle, speak it now.
+    final queued = _pendingInitialPhrase;
+    if (queued != null && !_translationInFlight) {
+      _pendingInitialPhrase = null;
+      _utteranceDetectedLang = _prefs.getMyLanguageName();
+      _triggerTranslation(queued);
+    }
   }
 
   /// Whisper echo + misheard French + repeated phrases (all modes).
@@ -1366,9 +1430,12 @@ class ConversationController extends StateNotifier<ConversationState> {
     _postPlaybackTimer?.cancel();
     _apiEventSub?.cancel();
     _micSub?.cancel();
+    _micLevelSub?.cancel();
     _connectionSub?.cancel();
     _playerSub?.cancel();
     isMutedNotifier.dispose();
+    micLevelNotifier.dispose();
+    replayingMessageIdNotifier.dispose();
     super.dispose();
   }
 }

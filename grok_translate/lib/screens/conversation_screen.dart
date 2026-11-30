@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -25,6 +27,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
   final _subtitlesScrollController = ScrollController();
   // 0 = Translate, 1 = Subtitles, 2 = History, 3 = Discover
   int _currentTab = 0;
+
+  // UI view modes
+  bool _faceToFaceMode = false;
+  double _subtitleFontSize = 28.0;
+  bool _subtitleTheatreMode = false;
 
   // Test input
   final _testInputController = TextEditingController();
@@ -81,6 +88,38 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
     setState(() => _currentTab = index);
   }
 
+  Future<void> _speakDiscoverPhrase(String phrase) async {
+    final notifier = ref.read(conversationControllerProvider.notifier);
+    if (!notifier.hasPartnerLanguage) {
+      final cfg = ref.read(conversationControllerProvider).languageConfig ??
+          const LanguageConfig();
+      final picked = await showModalBottomSheet<SupportedLanguage>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        isScrollControlled: true,
+        builder: (ctx) => _LanguagePickerSheet(
+          title: 'Translate phrase to…',
+          selectedCode: cfg.lang2Code,
+          showAuto: false,
+          onSelect: (lang) => Navigator.of(ctx).pop(lang),
+        ),
+      );
+      if (picked == null || !mounted) return;
+      notifier.setLanguageConfig(
+        cfg.copyWith(
+          lang2Code: picked.code,
+          lang2Name: picked.name,
+          autoDetect: false,
+        ),
+      );
+    }
+
+    if (!mounted) return;
+    notifier.setAppMode(AppMode.translator);
+    setState(() => _currentTab = 0);
+    await notifier.speakPhrase(phrase);
+  }
+
   void _submitTestInput() {
     final text = _testInputController.text.trim();
     if (text.isEmpty) return;
@@ -97,12 +136,31 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
       if ((prev?.messages.length ?? 0) < next.messages.length) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
       }
+      final autoMode = next.languageConfig?.autoDetect ?? true;
+      if (autoMode &&
+          prev?.detectedLang2 == null &&
+          next.detectedLang2 != null &&
+          mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Detected partner language: ${next.detectedLang2}'),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
     });
 
     return Scaffold(
-      backgroundColor: AppTheme.cream,
+      backgroundColor: (_currentTab == 1 && _subtitleTheatreMode)
+          ? const Color(0xFF0D0D0F)
+          : AppTheme.cream,
       appBar: _BabelfishAppBar(
         state: state,
+        showFaceToFaceToggle: _currentTab == 0,
+        faceToFaceMode: _faceToFaceMode,
+        onToggleFaceToFace: () =>
+            setState(() => _faceToFaceMode = !_faceToFaceMode),
         onSettings: () => context.push(AppRouter.pathSettings),
         onEnd: state.isSessionActive ? _endSession : null,
       ),
@@ -113,12 +171,15 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
           _TranslateTab(
             state: state,
             scrollController: _translateScrollController,
+            faceToFaceMode: _faceToFaceMode,
             showTestInput: _showTestInput,
             testInputController: _testInputController,
             onToggleTest: () => setState(() => _showTestInput = !_showTestInput),
             onSubmitTest: _submitTestInput,
             onStart: _startSession,
             isMutedListenable: controller.isMutedNotifier,
+            micLevelListenable: controller.micLevelNotifier,
+            replayingIdListenable: controller.replayingMessageIdNotifier,
             onToggleMute: controller.toggleMute,
             hasAudio: controller.hasAudio,
             onReplay: controller.replayMessage,
@@ -127,17 +188,22 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
           _SubtitlesTab(
             state: state,
             scrollController: _subtitlesScrollController,
+            fontSize: _subtitleFontSize,
+            theatreMode: _subtitleTheatreMode,
+            onFontSizeDelta: (delta) => setState(() {
+              _subtitleFontSize = (_subtitleFontSize + delta).clamp(20.0, 42.0);
+            }),
+            onToggleTheatreMode: () =>
+                setState(() => _subtitleTheatreMode = !_subtitleTheatreMode),
             onStart: _startSession,
             isMutedListenable: controller.isMutedNotifier,
+            micLevelListenable: controller.micLevelNotifier,
             onToggleMute: controller.toggleMute,
           ),
           // ── Tab 2: History ────────────────────────────────────────────────
           const _HistoryTab(),
           // ── Tab 3: Discover ───────────────────────────────────────────────
-          const _PlaceholderTab(
-            icon: Icons.language_rounded,
-            label: 'Discover coming soon',
-          ),
+          _DiscoverTab(onSpeakPhrase: _speakDiscoverPhrase),
         ],
       ),
       bottomNavigationBar: _BabelfishBottomNav(
@@ -153,10 +219,16 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
 class _BabelfishAppBar extends StatelessWidget implements PreferredSizeWidget {
   const _BabelfishAppBar({
     required this.state,
+    required this.showFaceToFaceToggle,
+    required this.faceToFaceMode,
+    required this.onToggleFaceToFace,
     required this.onSettings,
     this.onEnd,
   });
   final ConversationState state;
+  final bool showFaceToFaceToggle;
+  final bool faceToFaceMode;
+  final VoidCallback onToggleFaceToFace;
   final VoidCallback onSettings;
   final VoidCallback? onEnd;
 
@@ -165,6 +237,12 @@ class _BabelfishAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dotColor = !state.isSessionActive
+        ? null
+        : state.isConnected
+            ? const Color(0xFF34C759)
+            : const Color(0xFFFFB800);
+
     return AppBar(
       backgroundColor: AppTheme.dark,
       leading: Padding(
@@ -172,7 +250,6 @@ class _BabelfishAppBar extends StatelessWidget implements PreferredSizeWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Fish logo
             Container(
               width: 32,
               height: 32,
@@ -193,11 +270,39 @@ class _BabelfishAppBar extends StatelessWidget implements PreferredSizeWidget {
                 fontSize: 18,
               ),
             ),
+            if (dotColor != null) ...[
+              const SizedBox(width: 7),
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: dotColor,
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: dotColor.withValues(alpha: 0.6),
+                      blurRadius: 6,
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ),
-      leadingWidth: 160,
+      leadingWidth: 176,
       actions: [
+        if (showFaceToFaceToggle)
+          IconButton(
+            onPressed: onToggleFaceToFace,
+            tooltip: faceToFaceMode
+                ? 'Exit face-to-face split view'
+                : 'Face-to-face split view',
+            icon: Icon(
+              Icons.splitscreen_rounded,
+              color: faceToFaceMode ? AppTheme.magenta : Colors.white70,
+            ),
+          ),
         if (onEnd != null)
           IconButton(
             onPressed: onEnd,
@@ -222,12 +327,15 @@ class _TranslateTab extends StatelessWidget {
   const _TranslateTab({
     required this.state,
     required this.scrollController,
+    required this.faceToFaceMode,
     required this.showTestInput,
     required this.testInputController,
     required this.onToggleTest,
     required this.onSubmitTest,
     required this.onStart,
     required this.isMutedListenable,
+    required this.micLevelListenable,
+    required this.replayingIdListenable,
     required this.onToggleMute,
     required this.hasAudio,
     required this.onReplay,
@@ -235,12 +343,15 @@ class _TranslateTab extends StatelessWidget {
 
   final ConversationState state;
   final ScrollController scrollController;
+  final bool faceToFaceMode;
   final bool showTestInput;
   final TextEditingController testInputController;
   final VoidCallback? onToggleTest;
   final VoidCallback onSubmitTest;
   final VoidCallback onStart;
   final ValueListenable<bool> isMutedListenable;
+  final ValueListenable<double> micLevelListenable;
+  final ValueListenable<String?> replayingIdListenable;
   final VoidCallback onToggleMute;
   final bool Function(String id) hasAudio;
   final void Function(String id) onReplay;
@@ -261,22 +372,31 @@ class _TranslateTab extends StatelessWidget {
           const _ReconnectBanner(),
 
         Expanded(
-          child: state.messages.isEmpty &&
-                  (!_showLiveText(state) || state.partialTranscript.isEmpty)
-              ? _ListenEmptyState(
-                  status: state.status,
-                  isSessionActive: state.isSessionActive,
+          child: faceToFaceMode
+              ? _FaceToFaceView(
+                  state: state,
                   onStart: onStart,
+                  micLevelListenable: micLevelListenable,
                 )
-              : _MessageList(
-                  messages: state.messages,
-                  scrollController: scrollController,
-                  partialTranscript:
-                      _showLiveText(state) ? state.partialTranscript : '',
-                  showTranslationText: _showLiveText(state),
-                  hasAudio: hasAudio,
-                  onReplay: onReplay,
-                ),
+              : (state.messages.isEmpty &&
+                      (!_showLiveText(state) ||
+                          state.partialTranscript.isEmpty))
+                  ? _ListenEmptyState(
+                      status: state.status,
+                      isSessionActive: state.isSessionActive,
+                      micLevelListenable: micLevelListenable,
+                      onStart: onStart,
+                    )
+                  : _MessageList(
+                      messages: state.messages,
+                      scrollController: scrollController,
+                      partialTranscript:
+                          _showLiveText(state) ? state.partialTranscript : '',
+                      showTranslationText: _showLiveText(state),
+                      hasAudio: hasAudio,
+                      onReplay: onReplay,
+                      replayingIdListenable: replayingIdListenable,
+                    ),
         ),
 
         if (kDebugMode && showTestInput)
@@ -290,6 +410,7 @@ class _TranslateTab extends StatelessWidget {
           status: state.status,
           isSessionActive: state.isSessionActive,
           isMutedListenable: isMutedListenable,
+          micLevelListenable: micLevelListenable,
           onToggleMute: onToggleMute,
           onToggleTest: kDebugMode ? onToggleTest : null,
           showTestInput: showTestInput,
@@ -299,6 +420,224 @@ class _TranslateTab extends StatelessWidget {
   }
 
   static bool _showLiveText(ConversationState state) => state.subtitlesEnabled;
+}
+
+// ── Face-to-Face 180° split view ───────────────────────────────────────────────
+
+class _FaceToFaceView extends StatelessWidget {
+  const _FaceToFaceView({
+    required this.state,
+    required this.onStart,
+    required this.micLevelListenable,
+  });
+
+  final ConversationState state;
+  final VoidCallback onStart;
+  final ValueListenable<double> micLevelListenable;
+
+  @override
+  Widget build(BuildContext context) {
+    final cfg = state.languageConfig ?? const LanguageConfig();
+    final lang1 = cfg.lang1Name;
+    final lang2 =
+        cfg.autoDetect ? (state.detectedLang2 ?? 'Partner') : cfg.lang2Name;
+
+    // Partner sees messages spoken by user1 (translated into partner's language)
+    final partnerMsgs =
+        state.messages.where((m) => m.speaker == Speaker.user1).toList();
+    // User sees messages spoken by user2 (translated into user's language)
+    final myMsgs =
+        state.messages.where((m) => m.speaker == Speaker.user2).toList();
+
+    final lastForPartner = partnerMsgs.isNotEmpty ? partnerMsgs.last : null;
+    final lastForMe = myMsgs.isNotEmpty ? myMsgs.last : null;
+
+    return Column(
+      children: [
+        // ── Partner half (rotated 180°) ───────────────────────────────────
+        Expanded(
+          child: RotatedBox(
+            quarterTurns: 2,
+            child: _SplitHalf(
+              langLabel: lang2,
+              accentColor: const Color(0xFF3A86FF),
+              primaryText: lastForPartner?.translatedText,
+              secondaryText: lastForPartner?.originalText,
+              placeholder: state.isSessionActive
+                  ? 'Listening…'
+                  : 'Waiting for translation',
+            ),
+          ),
+        ),
+
+        // ── Center bar ────────────────────────────────────────────────────
+        Container(
+          color: AppTheme.dark,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                'FACE-TO-FACE',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.55),
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.2,
+                ),
+              ),
+              if (!state.isSessionActive) ...[
+                const SizedBox(width: 14),
+                GestureDetector(
+                  onTap: onStart,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: AppTheme.magenta,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.mic_rounded, color: Colors.white, size: 14),
+                        SizedBox(width: 5),
+                        Text(
+                          'Start',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ] else ...[
+                const SizedBox(width: 14),
+                _MiniWaveform(
+                  levelListenable: micLevelListenable,
+                  active: state.status == ConversationStatus.listening,
+                  color: AppTheme.magenta,
+                ),
+              ],
+            ],
+          ),
+        ),
+
+        // ── User half (right-side up) ─────────────────────────────────────
+        Expanded(
+          child: _SplitHalf(
+            langLabel: lang1,
+            accentColor: AppTheme.magenta,
+            primaryText: lastForMe?.translatedText,
+            secondaryText: lastForMe?.originalText,
+            placeholder: state.isSessionActive
+                ? (state.partialTranscript.isNotEmpty
+                    ? state.partialTranscript
+                    : 'Listening…')
+                : 'Tap Start to begin',
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SplitHalf extends StatelessWidget {
+  const _SplitHalf({
+    required this.langLabel,
+    required this.accentColor,
+    required this.primaryText,
+    required this.secondaryText,
+    required this.placeholder,
+  });
+
+  final String langLabel;
+  final Color accentColor;
+  final String? primaryText;
+  final String? secondaryText;
+  final String placeholder;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      color: AppTheme.cream,
+      padding: const EdgeInsets.fromLTRB(24, 14, 24, 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: accentColor,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                langLabel,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF777777),
+                ),
+              ),
+            ],
+          ),
+          Expanded(
+            child: Center(
+              child: primaryText != null && primaryText!.isNotEmpty
+                  ? SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            primaryText!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 26,
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.dark,
+                              height: 1.28,
+                            ),
+                          ),
+                          if (secondaryText != null &&
+                              secondaryText!.isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              secondaryText!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontStyle: FontStyle.italic,
+                                color: Color(0xFF888888),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    )
+                  : Text(
+                      placeholder,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        color: Color(0xFFAAAAAA),
+                        fontStyle: FontStyle.italic,
+                      ),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 // ── Language pills ─────────────────────────────────────────────────────────────
@@ -334,7 +673,9 @@ class _LanguagePills extends ConsumerWidget {
           notifier.setLanguageConfig(newCfg);
           // Also persist as myLanguage when the user updates the left pill
           if (isLeft && lang.code != 'auto') {
-            ref.read(preferencesServiceProvider).setMyLanguage(lang.code, lang.name);
+            ref
+                .read(preferencesServiceProvider)
+                .setMyLanguage(lang.code, lang.name);
           }
         },
       ),
@@ -353,10 +694,22 @@ class _LanguagePills extends ConsumerWidget {
       lang2Name: cfg.lang1Name,
       autoDetect: false,
     );
-    ref.read(conversationControllerProvider.notifier).setLanguageConfig(swapped);
+    ref
+        .read(conversationControllerProvider.notifier)
+        .setLanguageConfig(swapped);
     ref
         .read(preferencesServiceProvider)
         .setMyLanguage(swapped.lang1Code, swapped.lang1Name);
+  }
+
+  static String _flagFor(String name) {
+    final lower = name.trim().toLowerCase();
+    for (final l in kSupportedLanguages) {
+      if (l.code != 'auto' && l.name.toLowerCase() == lower) {
+        return '${l.flag} ';
+      }
+    }
+    return '';
   }
 
   @override
@@ -365,10 +718,8 @@ class _LanguagePills extends ConsumerWidget {
 
     final myLang = ref.read(preferencesServiceProvider).getMyLanguageName();
     final lang1 = cfg.lang1Name == 'Auto Detect' ? myLang : cfg.lang1Name;
-    // Only show detectedLang2 in auto-detect mode; explicit picks always win.
-    final lang2 = cfg.autoDetect
-        ? (state.detectedLang2 ?? 'Auto')
-        : cfg.lang2Name;
+    final lang2 =
+        cfg.autoDetect ? (state.detectedLang2 ?? 'Auto') : cfg.lang2Name;
     final canSwap =
         !cfg.autoDetect && cfg.lang1Code != 'auto' && cfg.lang2Code != 'auto';
 
@@ -379,22 +730,22 @@ class _LanguagePills extends ConsumerWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           _Pill(
-            label: lang1,
+            label: '${_flagFor(lang1)}$lang1',
             onTap: () => _pick(context, ref, isLeft: true),
           ),
           GestureDetector(
             onTap: canSwap ? () => _swap(ref) : null,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               child: Icon(
                 Icons.swap_horiz_rounded,
-                color: Colors.white.withValues(alpha: canSwap ? 0.85 : 0.4),
+                color: Colors.white.withValues(alpha: canSwap ? 0.9 : 0.35),
                 size: 20,
               ),
             ),
           ),
           _Pill(
-            label: lang2,
+            label: lang2 == 'Auto' ? '🌐 Auto' : '${_flagFor(lang2)}$lang2',
             onTap: () => _pick(context, ref, isLeft: false),
           ),
         ],
@@ -413,7 +764,7 @@ class _Pill extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         decoration: BoxDecoration(
           color: const Color(0xFF2C2C2E),
           borderRadius: BorderRadius.circular(20),
@@ -473,12 +824,11 @@ class _LanguagePickerSheetState extends State<_LanguagePickerSheet> {
         color: Colors.white,
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      padding: EdgeInsets.only(
-          bottom: MediaQuery.of(context).viewInsets.bottom),
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Handle
           Container(
             margin: const EdgeInsets.only(top: 12, bottom: 8),
             width: 36,
@@ -487,14 +837,12 @@ class _LanguagePickerSheetState extends State<_LanguagePickerSheet> {
                 color: Colors.grey[300],
                 borderRadius: BorderRadius.circular(2)),
           ),
-          // Title
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
             child: Text(widget.title,
-                style: const TextStyle(
-                    fontSize: 17, fontWeight: FontWeight.w700)),
+                style:
+                    const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
           ),
-          // Search field
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: TextField(
@@ -503,15 +851,14 @@ class _LanguagePickerSheetState extends State<_LanguagePickerSheet> {
                 hintText: 'Search language…',
                 prefixIcon: const Icon(Icons.search, size: 20),
                 contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12)),
+                border:
+                    OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                 isDense: true,
               ),
               onChanged: (v) => setState(() => _query = v),
             ),
           ),
           const SizedBox(height: 8),
-          // Language list
           ConstrainedBox(
             constraints: BoxConstraints(
                 maxHeight: MediaQuery.of(context).size.height * 0.45),
@@ -522,13 +869,12 @@ class _LanguagePickerSheetState extends State<_LanguagePickerSheet> {
                 final lang = filtered[i];
                 final selected = lang.code == widget.selectedCode;
                 return ListTile(
-                  leading: Text(lang.flag,
-                      style: const TextStyle(fontSize: 22)),
+                  leading:
+                      Text(lang.flag, style: const TextStyle(fontSize: 22)),
                   title: Text(lang.name,
                       style: TextStyle(
-                          fontWeight: selected
-                              ? FontWeight.w700
-                              : FontWeight.w400)),
+                          fontWeight:
+                              selected ? FontWeight.w700 : FontWeight.w400)),
                   trailing: selected
                       ? const Icon(Icons.check_circle_rounded,
                           color: AppTheme.magenta)
@@ -546,83 +892,169 @@ class _LanguagePickerSheetState extends State<_LanguagePickerSheet> {
   }
 }
 
-// ── Empty "Listen" state ───────────────────────────────────────────────────────
+// ── Empty "Listen" state with reactive audio halo ──────────────────────────────
 
 class _ListenEmptyState extends StatelessWidget {
   const _ListenEmptyState({
     required this.status,
     required this.isSessionActive,
+    required this.micLevelListenable,
     required this.onStart,
+    this.darkSurface = false,
   });
   final ConversationStatus status;
   final bool isSessionActive;
+  final ValueListenable<double> micLevelListenable;
   final VoidCallback onStart;
+  final bool darkSurface;
 
   @override
   Widget build(BuildContext context) {
     final isListening = status == ConversationStatus.listening;
 
-    // The circle pulses only when actively listening
-    Widget circle = Container(
-      width: 130,
-      height: 130,
-      decoration: BoxDecoration(
-        color: isSessionActive ? AppTheme.magenta : const Color(0xFFDDDDDD),
-        shape: BoxShape.circle,
-        boxShadow: isSessionActive
-            ? [
-                BoxShadow(
-                  color: AppTheme.magenta.withValues(alpha: 0.35),
-                  blurRadius: 24,
-                  spreadRadius: 4,
-                ),
-              ]
-            : [],
-      ),
-      child: Icon(
-        isSessionActive ? Icons.graphic_eq_rounded : Icons.mic_none_rounded,
-        color: Colors.white,
-        size: 54,
-      ),
-    );
-
-    if (isListening) {
-      circle = circle
-          .animate(onPlay: (c) => c.repeat(reverse: true))
-          .scale(
-            begin: const Offset(1, 1),
-            end: const Offset(1.07, 1.07),
-            duration: 900.ms,
-            curve: Curves.easeInOut,
-          );
-    }
-
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          GestureDetector(
-            onTap: isSessionActive ? null : onStart,
-            child: circle,
+          ValueListenableBuilder<double>(
+            valueListenable: micLevelListenable,
+            builder: (_, level, __) {
+              final reactiveScale = isListening ? 1.0 + (level * 0.22) : 1.0;
+              final haloSize = isSessionActive ? 148.0 + (level * 48.0) : 148.0;
+
+              return GestureDetector(
+                onTap: isSessionActive ? null : onStart,
+                child: SizedBox(
+                  width: 210,
+                  height: 210,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      // Outer reactive glow ring
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 90),
+                        width: haloSize,
+                        height: haloSize,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppTheme.magenta.withValues(
+                            alpha: isSessionActive
+                                ? (0.14 + level * 0.22)
+                                : 0.10,
+                          ),
+                        ),
+                      ),
+                      // Primary circle CTA
+                      AnimatedScale(
+                        scale: reactiveScale,
+                        duration: const Duration(milliseconds: 80),
+                        child: Container(
+                          width: 132,
+                          height: 132,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: const LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                Color(0xFFFF2A9D),
+                                AppTheme.magenta,
+                                Color(0xFFB30060),
+                              ],
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: AppTheme.magenta.withValues(
+                                  alpha: isSessionActive ? 0.48 : 0.30,
+                                ),
+                                blurRadius: isSessionActive ? 28 : 20,
+                                spreadRadius: isSessionActive ? 4 : 1,
+                                offset: const Offset(0, 6),
+                              ),
+                            ],
+                          ),
+                          child: Icon(
+                            isSessionActive
+                                ? Icons.graphic_eq_rounded
+                                : Icons.mic_rounded,
+                            color: Colors.white,
+                            size: 56,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
           if (!isSessionActive) ...[
-            const SizedBox(height: 22),
-            const Text(
+            const SizedBox(height: 12),
+            Text(
               'Tap to listen',
               style: TextStyle(
                 fontSize: 22,
                 fontWeight: FontWeight.w700,
-                color: Color(0xFF888888),
+                color: darkSurface ? Colors.white : AppTheme.dark,
               ),
             ),
-            const SizedBox(height: 8),
-            const Text(
-              'Tap the circle to start',
-              style: TextStyle(fontSize: 14, color: Color(0xFFAAAAAA)),
+            const SizedBox(height: 6),
+            Text(
+              'Real-time voice translation',
+              style: TextStyle(
+                fontSize: 14,
+                color: darkSurface
+                    ? Colors.white.withValues(alpha: 0.55)
+                    : const Color(0xFF888888),
+              ),
             ),
           ],
         ],
       ),
+    );
+  }
+}
+
+// ── Compact 5-bar reactive waveform ────────────────────────────────────────────
+
+class _MiniWaveform extends StatelessWidget {
+  const _MiniWaveform({
+    required this.levelListenable,
+    required this.active,
+    this.color = AppTheme.magenta,
+  });
+
+  final ValueListenable<double> levelListenable;
+  final bool active;
+  final Color color;
+
+  static const _barWeights = [0.45, 0.80, 1.0, 0.72, 0.50];
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<double>(
+      valueListenable: levelListenable,
+      builder: (_, level, __) {
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: List.generate(_barWeights.length, (i) {
+            final base = active ? 4.0 : 3.0;
+            final dynamicH =
+                active ? (math.max(0.08, level) * 18.0 * _barWeights[i]) : 0.0;
+            return AnimatedContainer(
+              duration: const Duration(milliseconds: 70),
+              margin: const EdgeInsets.symmetric(horizontal: 1.5),
+              width: 3,
+              height: (base + dynamicH).clamp(3.0, 22.0),
+              decoration: BoxDecoration(
+                color: active ? color : color.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            );
+          }),
+        );
+      },
     );
   }
 }
@@ -637,6 +1069,7 @@ class _MessageList extends StatelessWidget {
     required this.showTranslationText,
     required this.hasAudio,
     required this.onReplay,
+    required this.replayingIdListenable,
   });
 
   final List<TranslationMessage> messages;
@@ -645,32 +1078,41 @@ class _MessageList extends StatelessWidget {
   final bool showTranslationText;
   final bool Function(String id) hasAudio;
   final void Function(String id) onReplay;
+  final ValueListenable<String?> replayingIdListenable;
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      controller: scrollController,
-      padding: const EdgeInsets.only(top: 12, bottom: 16),
-      children: [
-        ...messages.map((msg) => TranslationBubble(
-              message: msg,
-              showTranslationText: showTranslationText,
-              onReplay: hasAudio(msg.id) ? () => onReplay(msg.id) : null,
-            )),
-        if (partialTranscript.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-            child: Text(
-              partialTranscript,
-              style: TextStyle(
-                fontSize: 14,
-                fontStyle: FontStyle.italic,
-                color: Colors.black.withValues(alpha: 0.4),
-              ),
-            ),
-          ).animate(onPlay: (c) => c.repeat(reverse: true)).fade(
-              begin: 0.4, end: 1.0, duration: 600.ms),
-      ],
+    return ValueListenableBuilder<String?>(
+      valueListenable: replayingIdListenable,
+      builder: (_, replayingId, __) {
+        return ListView(
+          controller: scrollController,
+          padding: const EdgeInsets.only(top: 12, bottom: 16),
+          children: [
+            ...messages.map((msg) => TranslationBubble(
+                  message: msg,
+                  showTranslationText: showTranslationText,
+                  onReplay: hasAudio(msg.id) ? () => onReplay(msg.id) : null,
+                  isReplaying: replayingId == msg.id,
+                )),
+            if (partialTranscript.isNotEmpty)
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+                child: Text(
+                  partialTranscript,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontStyle: FontStyle.italic,
+                    color: Colors.black.withValues(alpha: 0.4),
+                  ),
+                ),
+              )
+                  .animate(onPlay: (c) => c.repeat(reverse: true))
+                  .fade(begin: 0.4, end: 1.0, duration: 600.ms),
+          ],
+        );
+      },
     );
   }
 }
@@ -682,17 +1124,21 @@ class _StatusBar extends StatelessWidget {
     required this.status,
     required this.isSessionActive,
     required this.isMutedListenable,
+    required this.micLevelListenable,
     required this.onToggleMute,
     required this.onToggleTest,
     required this.showTestInput,
+    this.darkSurface = false,
   });
 
   final ConversationStatus status;
   final bool isSessionActive;
   final ValueListenable<bool> isMutedListenable;
+  final ValueListenable<double> micLevelListenable;
   final VoidCallback onToggleMute;
   final VoidCallback? onToggleTest;
   final bool showTestInput;
+  final bool darkSurface;
 
   String _statusLabel(bool isMuted) {
     if (isMuted) return 'Mic muted';
@@ -712,8 +1158,9 @@ class _StatusBar extends StatelessWidget {
     return ValueListenableBuilder<bool>(
       valueListenable: isMutedListenable,
       builder: (context, isMuted, _) {
+        final isListening = !isMuted && status == ConversationStatus.listening;
         return Container(
-          color: AppTheme.cream,
+          color: darkSurface ? const Color(0xFF0D0D0F) : AppTheme.cream,
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
           child: Row(
             children: [
@@ -733,19 +1180,29 @@ class _StatusBar extends StatelessWidget {
               else
                 const SizedBox(width: 36),
               Expanded(
-                child: Center(
-                  child: Text(
-                    _statusLabel(isMuted),
-                    style: TextStyle(
-                      color: isMuted
-                          ? const Color(0xFF888888)
-                          : status == ConversationStatus.error
-                              ? AppTheme.errorColor
-                              : AppTheme.magenta,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 16,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (isListening) ...[
+                      _MiniWaveform(
+                        levelListenable: micLevelListenable,
+                        active: true,
+                      ),
+                      const SizedBox(width: 10),
+                    ],
+                    Text(
+                      _statusLabel(isMuted),
+                      style: TextStyle(
+                        color: isMuted
+                            ? const Color(0xFF888888)
+                            : status == ConversationStatus.error
+                                ? AppTheme.errorColor
+                                : AppTheme.magenta,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 16,
+                      ),
                     ),
-                  ),
+                  ],
                 ),
               ),
               Tooltip(
@@ -757,19 +1214,25 @@ class _StatusBar extends StatelessWidget {
                     height: 36,
                     decoration: BoxDecoration(
                       color: isMuted
-                          ? AppTheme.redEnd.withValues(alpha: 0.14)
-                          : Colors.white,
+                          ? AppTheme.redEnd.withValues(alpha: 0.16)
+                          : (darkSurface
+                              ? const Color(0xFF222226)
+                              : Colors.white),
                       shape: BoxShape.circle,
                       border: Border.all(
                         color: isMuted
-                            ? AppTheme.redEnd.withValues(alpha: 0.4)
-                            : const Color(0xFFE0DAD0),
+                            ? AppTheme.redEnd.withValues(alpha: 0.45)
+                            : (darkSurface
+                                ? Colors.white.withValues(alpha: 0.12)
+                                : const Color(0xFFE0DAD0)),
                       ),
                     ),
                     child: Icon(
                       isMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
                       size: 18,
-                      color: isMuted ? AppTheme.redEnd : AppTheme.dark,
+                      color: isMuted
+                          ? AppTheme.redEnd
+                          : (darkSurface ? Colors.white : AppTheme.dark),
                     ),
                   ),
                 ),
@@ -811,8 +1274,8 @@ class _TestInputBar extends StatelessWidget {
             decoration: BoxDecoration(
               color: AppTheme.magenta.withValues(alpha: 0.15),
               borderRadius: BorderRadius.circular(4),
-              border: Border.all(
-                  color: AppTheme.magenta.withValues(alpha: 0.4)),
+              border:
+                  Border.all(color: AppTheme.magenta.withValues(alpha: 0.4)),
             ),
             child: const Text('TEST',
                 style: TextStyle(
@@ -853,7 +1316,7 @@ class _TestInputBar extends StatelessWidget {
   }
 }
 
-// ── Error banner ───────────────────────────────────────────────────────────────
+// ── Error & reconnect banners ──────────────────────────────────────────────────
 
 class _ErrorBanner extends StatelessWidget {
   const _ErrorBanner({required this.message});
@@ -944,7 +1407,7 @@ class _BabelfishBottomNav extends StatelessWidget {
                 onTap: () => onTap(2),
               ),
               _NavItem(
-                icon: Icons.language_rounded,
+                icon: Icons.explore_outlined,
                 label: 'Discover',
                 selected: currentIndex == 3,
                 onTap: () => onTap(3),
@@ -976,13 +1439,14 @@ class _NavItem extends StatelessWidget {
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (selected)
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                 decoration: BoxDecoration(
                   color: Colors.white.withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(20),
@@ -997,8 +1461,7 @@ class _NavItem extends StatelessWidget {
               style: TextStyle(
                 color: color,
                 fontSize: 11,
-                fontWeight:
-                    selected ? FontWeight.w600 : FontWeight.w400,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
               ),
             ),
           ],
@@ -1010,45 +1473,141 @@ class _NavItem extends StatelessWidget {
 
 // ── Subtitles tab ──────────────────────────────────────────────────────────────
 
-class _SubtitlesTab extends StatelessWidget {
+class _SubtitlesTab extends ConsumerWidget {
   const _SubtitlesTab({
     required this.state,
     required this.scrollController,
+    required this.fontSize,
+    required this.theatreMode,
+    required this.onFontSizeDelta,
+    required this.onToggleTheatreMode,
     required this.onStart,
     required this.isMutedListenable,
+    required this.micLevelListenable,
     required this.onToggleMute,
   });
 
   final ConversationState state;
   final ScrollController scrollController;
+  final double fontSize;
+  final bool theatreMode;
+  final ValueChanged<double> onFontSizeDelta;
+  final VoidCallback onToggleTheatreMode;
   final VoidCallback onStart;
   final ValueListenable<bool> isMutedListenable;
+  final ValueListenable<double> micLevelListenable;
   final VoidCallback onToggleMute;
 
+  void _pickTargetLanguage(BuildContext context, WidgetRef ref) {
+    final currentCode =
+        ref.read(preferencesServiceProvider).getMyLanguageCode();
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) => _LanguagePickerSheet(
+        title: 'Subtitle Language',
+        selectedCode: currentCode,
+        showAuto: false,
+        onSelect: (lang) {
+          Navigator.of(ctx).pop();
+          ref
+              .read(conversationControllerProvider.notifier)
+              .setMyLanguage(lang.code, lang.name);
+        },
+      ),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final myLang = ref.read(preferencesServiceProvider).getMyLanguageName();
+    final primaryTextColor =
+        theatreMode ? Colors.white : const Color(0xFF1A1A1A);
+    final secondaryTextColor = theatreMode
+        ? Colors.white.withValues(alpha: 0.55)
+        : const Color(0xFF888888);
 
     return Column(
       children: [
+        // ── Subtitles control strip ────────────────────────────────────────
+        Container(
+          color: AppTheme.dark,
+          padding: const EdgeInsets.fromLTRB(16, 0, 12, 12),
+          child: Row(
+            children: [
+              const Text(
+                'Any language →',
+                style: TextStyle(color: Colors.white60, fontSize: 13),
+              ),
+              const SizedBox(width: 8),
+              _Pill(
+                label: myLang,
+                onTap: () => _pickTargetLanguage(context, ref),
+              ),
+              const Spacer(),
+              _HeaderIconBtn(
+                label: 'A-',
+                tooltip: 'Smaller text',
+                onTap: () => onFontSizeDelta(-3),
+              ),
+              const SizedBox(width: 4),
+              _HeaderIconBtn(
+                label: 'A+',
+                tooltip: 'Larger text',
+                onTap: () => onFontSizeDelta(3),
+              ),
+              const SizedBox(width: 6),
+              Tooltip(
+                message:
+                    theatreMode ? 'Light mode' : 'Theatre dark mode',
+                child: GestureDetector(
+                  onTap: onToggleTheatreMode,
+                  child: Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: theatreMode
+                          ? AppTheme.magenta
+                          : const Color(0xFF2C2C2E),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      theatreMode
+                          ? Icons.light_mode_rounded
+                          : Icons.dark_mode_rounded,
+                      size: 17,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+
         if (state.status == ConversationStatus.error &&
             state.errorMessage != null)
           _ErrorBanner(message: state.errorMessage!),
         if (state.isSessionActive && !state.isConnected)
           const _ReconnectBanner(),
+
         Expanded(
           child: state.messages.isEmpty && state.partialTranscript.isEmpty
               ? _ListenEmptyState(
                   status: state.status,
                   isSessionActive: state.isSessionActive,
+                  micLevelListenable: micLevelListenable,
                   onStart: onStart,
+                  darkSurface: theatreMode,
                 )
               : ListView(
                   controller: scrollController,
                   padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
                   children: [
                     ...state.messages.map((msg) => Padding(
-                          padding: const EdgeInsets.only(bottom: 28),
+                          padding: const EdgeInsets.only(bottom: 26),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -1060,47 +1619,46 @@ class _SubtitlesTab extends StatelessWidget {
                                 Text(
                                   'From ${msg.fromLanguage}',
                                   style: theme.textTheme.labelSmall?.copyWith(
-                                    color: const Color(0xFF999999),
+                                    color: secondaryTextColor,
                                     letterSpacing: 0.3,
                                   ),
                                 ),
                                 const SizedBox(height: 4),
                               ],
-                              // Original text (small italic)
                               if (msg.originalText.isNotEmpty) ...[
                                 Text(
                                   msg.originalText,
-                                  style: const TextStyle(
-                                    fontSize: 14,
-                                    color: Color(0xFF888888),
+                                  style: TextStyle(
+                                    fontSize: (fontSize * 0.5).clamp(13.0, 18.0),
+                                    color: secondaryTextColor,
                                     fontStyle: FontStyle.italic,
                                     height: 1.4,
                                   ),
                                 ),
                                 const SizedBox(height: 4),
                               ],
-                              // Translation (large)
                               Text(
                                 msg.translatedText,
-                                style: const TextStyle(
-                                  fontSize: 28,
-                                  fontWeight: FontWeight.w300,
+                                style: TextStyle(
+                                  fontSize: fontSize,
+                                  fontWeight: theatreMode
+                                      ? FontWeight.w400
+                                      : FontWeight.w300,
                                   height: 1.3,
-                                  color: Color(0xFF1A1A1A),
+                                  color: primaryTextColor,
                                 ),
                               ),
                             ],
                           ),
                         )),
-                    // Streaming partial
                     if (state.partialTranscript.isNotEmpty)
                       Text(
                         state.partialTranscript,
                         style: TextStyle(
-                          fontSize: 26,
+                          fontSize: (fontSize - 2).clamp(18.0, 40.0),
                           fontWeight: FontWeight.w300,
                           height: 1.3,
-                          color: const Color(0xFF1A1A1A).withValues(alpha: 0.35),
+                          color: primaryTextColor.withValues(alpha: 0.4),
                           fontStyle: FontStyle.italic,
                         ),
                       )
@@ -1114,11 +1672,52 @@ class _SubtitlesTab extends StatelessWidget {
           status: state.status,
           isSessionActive: state.isSessionActive,
           isMutedListenable: isMutedListenable,
+          micLevelListenable: micLevelListenable,
           onToggleMute: onToggleMute,
           onToggleTest: null,
           showTestInput: false,
+          darkSurface: theatreMode,
         ),
       ],
+    );
+  }
+}
+
+class _HeaderIconBtn extends StatelessWidget {
+  const _HeaderIconBtn({
+    required this.label,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final String label;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFF2C2C2E),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w700,
+              fontSize: 12,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1424,6 +2023,219 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
                     );
                   },
                 ),
+        ),
+      ],
+    );
+  }
+}
+
+// ── Discover tab (Interactive Travel Phrasebook) ───────────────────────────────
+
+class _PhraseCategory {
+  const _PhraseCategory({
+    required this.name,
+    required this.icon,
+    required this.phrases,
+  });
+
+  final String name;
+  final IconData icon;
+  final List<String> phrases;
+}
+
+const List<_PhraseCategory> _kPhraseCategories = [
+  _PhraseCategory(
+    name: 'Greetings',
+    icon: Icons.waving_hand_rounded,
+    phrases: [
+      'Hello, nice to meet you!',
+      'Excuse me, do you speak English?',
+      'Thank you very much!',
+      'I\'m sorry, could you speak a little more slowly?',
+      'Have a wonderful day!',
+    ],
+  ),
+  _PhraseCategory(
+    name: 'Dining',
+    icon: Icons.restaurant_rounded,
+    phrases: [
+      'A table for two, please.',
+      'Could we see the menu, please?',
+      'What do you recommend?',
+      'I have a food allergy — does this contain nuts?',
+      'Could we have the check, please?',
+    ],
+  ),
+  _PhraseCategory(
+    name: 'Directions',
+    icon: Icons.directions_rounded,
+    phrases: [
+      'Where is the nearest train station?',
+      'How do I get to this address?',
+      'Is it within walking distance?',
+      'Could you call a taxi for me?',
+      'Where is the restroom?',
+    ],
+  ),
+  _PhraseCategory(
+    name: 'Essentials',
+    icon: Icons.medical_services_outlined,
+    phrases: [
+      'How much does this cost?',
+      'Do you accept credit cards?',
+      'Could you help me, please?',
+      'Where is the nearest pharmacy?',
+      'I need a doctor, please.',
+    ],
+  ),
+];
+
+class _DiscoverTab extends StatefulWidget {
+  const _DiscoverTab({required this.onSpeakPhrase});
+
+  final Future<void> Function(String phrase) onSpeakPhrase;
+
+  @override
+  State<_DiscoverTab> createState() => _DiscoverTabState();
+}
+
+class _DiscoverTabState extends State<_DiscoverTab> {
+  int _selectedCategory = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final category = _kPhraseCategories[_selectedCategory];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // ── Header banner ─────────────────────────────────────────────────
+        Container(
+          width: double.infinity,
+          color: AppTheme.dark,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Tap any phrase to translate and speak it aloud.',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.65),
+                  fontSize: 13,
+                ),
+              ),
+              const SizedBox(height: 12),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: List.generate(_kPhraseCategories.length, (i) {
+                    final cat = _kPhraseCategories[i];
+                    final selected = i == _selectedCategory;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: GestureDetector(
+                        onTap: () => setState(() => _selectedCategory = i),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? AppTheme.magenta
+                                : const Color(0xFF2C2C2E),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                cat.icon,
+                                size: 15,
+                                color: selected
+                                    ? Colors.white
+                                    : Colors.white70,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                cat.name,
+                                style: TextStyle(
+                                  color: selected
+                                      ? Colors.white
+                                      : Colors.white70,
+                                  fontWeight: selected
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        // ── Phrase list ───────────────────────────────────────────────────
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+            itemCount: category.phrases.length,
+            itemBuilder: (_, i) {
+              final phrase = category.phrases[i];
+              return GestureDetector(
+                onTap: () => widget.onSpeakPhrase(phrase),
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.05),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          phrase,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w500,
+                            color: AppTheme.dark,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: AppTheme.magenta.withValues(alpha: 0.12),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.volume_up_rounded,
+                          size: 18,
+                          color: AppTheme.magenta,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
         ),
       ],
     );

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -36,6 +37,7 @@ class GrokAudioService {
 
   final _audioChunkController = StreamController<String>.broadcast();
   final _rawBytesController = StreamController<Uint8List>.broadcast();
+  final _micLevelController = StreamController<double>.broadcast();
 
   bool _isRecording = false;
   bool _isPlaying = false;
@@ -48,6 +50,9 @@ class GrokAudioService {
 
   /// Raw PCM16 bytes.
   Stream<Uint8List>? get rawMicBytes => _rawBytesController.stream;
+
+  /// Normalized microphone loudness level (0.0 – 1.0) derived from PCM16 RMS.
+  Stream<double> get micLevelStream => _micLevelController.stream;
 
   bool get isRecording => _isRecording;
   bool get isPlaying => _isPlaying;
@@ -73,8 +78,13 @@ class GrokAudioService {
       if (!_rawBytesController.isClosed) {
         _rawBytesController.add(bytes);
       }
-      if (!_isPlaying && !_isMuted && !_audioChunkController.isClosed) {
-        _audioChunkController.add(base64Encode(bytes));
+      if (!_isPlaying && !_isMuted) {
+        _emitLevel(bytes);
+        if (!_audioChunkController.isClosed) {
+          _audioChunkController.add(base64Encode(bytes));
+        }
+      } else if (!_micLevelController.isClosed) {
+        _micLevelController.add(0.0);
       }
     });
     _isRecording = true;
@@ -101,8 +111,13 @@ class GrokAudioService {
         if (!_rawBytesController.isClosed) {
           _rawBytesController.add(chunk);
         }
-        if (!_isPlaying && !_isMuted && !_audioChunkController.isClosed) {
-          _audioChunkController.add(base64Encode(chunk));
+        if (!_isPlaying && !_isMuted) {
+          _emitLevel(chunk);
+          if (!_audioChunkController.isClosed) {
+            _audioChunkController.add(base64Encode(chunk));
+          }
+        } else if (!_micLevelController.isClosed) {
+          _micLevelController.add(0.0);
         }
       }, onError: (e) => _log.e('Mic stream error: $e'));
       _isRecording = true;
@@ -125,7 +140,28 @@ class GrokAudioService {
     }
     _isRecording = false;
     _isMuted = false;
+    if (!_micLevelController.isClosed) _micLevelController.add(0.0);
     _log.i('Microphone stopped.');
+  }
+
+  /// Compute normalized RMS loudness (0.0 – 1.0) from PCM16 little-endian bytes.
+  void _emitLevel(Uint8List pcmBytes) {
+    if (_micLevelController.isClosed || pcmBytes.length < 2) return;
+    final sampleCount = pcmBytes.length ~/ 2;
+    final bd = ByteData.sublistView(pcmBytes);
+    double sumSq = 0.0;
+    // Stride by 2 samples for speed without losing responsiveness.
+    var counted = 0;
+    for (var i = 0; i < sampleCount; i += 2) {
+      final s = bd.getInt16(i * 2, Endian.little) / 32768.0;
+      sumSq += s * s;
+      counted++;
+    }
+    if (counted == 0) return;
+    final rms = math.sqrt(sumSq / counted);
+    // Boost conversational speech (~0.02..0.25 RMS) into a lively 0..1 range.
+    final normalized = (rms * 4.5).clamp(0.0, 1.0);
+    _micLevelController.add(normalized);
   }
 
   // ---------------------------------------------------------------------------
@@ -142,6 +178,9 @@ class GrokAudioService {
   void setMuted(bool value) {
     if (_isMuted != value) {
       _isMuted = value;
+      if (value && !_micLevelController.isClosed) {
+        _micLevelController.add(0.0);
+      }
       _log.d('Mic mute: $value');
     }
   }
@@ -189,6 +228,7 @@ class GrokAudioService {
     await stopRecording();
     await _audioChunkController.close();
     await _rawBytesController.close();
+    await _micLevelController.close();
     _recorder.dispose();
   }
 }
