@@ -3,28 +3,22 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/conversation_models.dart';
+import '../models/session_history.dart';
 
-/// Thin wrapper around SharedPreferences for persisting user settings.
+/// Thin wrapper around SharedPreferences for persisting user settings and
+/// local conversation history.
 ///
 /// API keys are managed exclusively server-side via the Cloudflare Worker
 /// proxy. No API key is ever stored on device.
-///
-/// ── Future: per-user defaults ────────────────────────────────────────────────
-/// TODO: When user accounts are added, migrate these preferences to a user
-/// profile stored server-side (e.g. Supabase / Firebase). Each user should
-/// be able to set:
-///   - defaultTargetLanguage  (e.g. "English")
-///   - defaultSourceLanguage  (e.g. "French")
-///   - preferredAppMode       (translator | subtitles)
-///   - preferredVadSettings   (threshold, silenceDuration)
-/// Until then, preferences are device-local via SharedPreferences.
-/// ─────────────────────────────────────────────────────────────────────────────
 class PreferencesService {
   static const _keyLanguageConfig = 'language_config';
   static const _keyVadSettings = 'vad_settings';
   static const _keySubtitlesEnabled = 'subtitles_enabled';
   static const _keyMyLanguageCode = 'my_language_code';
   static const _keyMyLanguageName = 'my_language_name';
+  static const _keyVoiceId = 'voice_id';
+  static const _keySessionHistory = 'session_history_v1';
+  static const _maxHistorySessions = 30;
 
   final SharedPreferences _prefs;
   PreferencesService(this._prefs);
@@ -75,20 +69,38 @@ class PreferencesService {
 
   // Voice — built-in voice name ('eve', 'ara', 'rex', 'sal', 'leo') or a
   // custom voice_id created in the xAI console. Defaults to 'eve'.
-  static const _keyVoiceId = 'voice_id';
-
   String getVoiceId() => _prefs.getString(_keyVoiceId) ?? 'eve';
   Future<void> setVoiceId(String id) => _prefs.setString(_keyVoiceId, id);
 
   // My Language — the user's own primary language.
-  // Used as the pre-selected lang1 in the setup screen and as the
-  // fallback source language in auto-detect mode before the API identifies
-  // the spoken language. Defaults to English.
   String getMyLanguageCode() => _prefs.getString(_keyMyLanguageCode) ?? 'en';
   String getMyLanguageName() => _prefs.getString(_keyMyLanguageName) ?? 'English';
 
   Future<void> setMyLanguage(String code, String name) async {
     await _prefs.setString(_keyMyLanguageCode, code);
     await _prefs.setString(_keyMyLanguageName, name);
+  }
+
+  // Session history (newest first, capped at _maxHistorySessions)
+  List<ConversationSession> getSessionHistory() {
+    final raw = _prefs.getString(_keySessionHistory);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map(ConversationSession.fromJson)
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> saveSessionHistory(List<ConversationSession> sessions) async {
+    final capped = sessions.take(_maxHistorySessions).toList();
+    await _prefs.setString(
+      _keySessionHistory,
+      jsonEncode(capped.map((s) => s.toJson()).toList()),
+    );
   }
 }

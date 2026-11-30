@@ -39,18 +39,19 @@ class GrokAudioService {
 
   bool _isRecording = false;
   bool _isPlaying = false;
+  bool _isMuted = false;
   bool _disposed = false;
 
-  /// Base64-encoded PCM16 chunks (for Realtime API — translator mode).
-  /// Gated: paused while [_isPlaying] is true.
+  /// Base64-encoded PCM16 chunks (for Realtime API).
+  /// Gated: paused while [_isPlaying] or [_isMuted] is true.
   Stream<String> get micAudioChunks => _audioChunkController.stream;
 
-  /// Raw PCM16 bytes (for STT streaming API — subtitles mode).
-  /// Not gated by playback since subtitles mode has no audio output.
+  /// Raw PCM16 bytes.
   Stream<Uint8List>? get rawMicBytes => _rawBytesController.stream;
 
   bool get isRecording => _isRecording;
   bool get isPlaying => _isPlaying;
+  bool get isMuted => _isMuted;
 
   // ---------------------------------------------------------------------------
   // Microphone
@@ -72,7 +73,7 @@ class GrokAudioService {
       if (!_rawBytesController.isClosed) {
         _rawBytesController.add(bytes);
       }
-      if (!_isPlaying && !_audioChunkController.isClosed) {
+      if (!_isPlaying && !_isMuted && !_audioChunkController.isClosed) {
         _audioChunkController.add(base64Encode(bytes));
       }
     });
@@ -100,7 +101,7 @@ class GrokAudioService {
         if (!_rawBytesController.isClosed) {
           _rawBytesController.add(chunk);
         }
-        if (!_isPlaying && !_audioChunkController.isClosed) {
+        if (!_isPlaying && !_isMuted && !_audioChunkController.isClosed) {
           _audioChunkController.add(base64Encode(chunk));
         }
       }, onError: (e) => _log.e('Mic stream error: $e'));
@@ -123,17 +124,25 @@ class GrokAudioService {
       await _recorder.stop();
     }
     _isRecording = false;
+    _isMuted = false;
     _log.i('Microphone stopped.');
   }
 
   // ---------------------------------------------------------------------------
-  // Playback gating
+  // Playback & mute gating
   // ---------------------------------------------------------------------------
 
   void setPlaying(bool value) {
     if (_isPlaying != value) {
       _isPlaying = value;
       _log.d('Playback gate: $value');
+    }
+  }
+
+  void setMuted(bool value) {
+    if (_isMuted != value) {
+      _isMuted = value;
+      _log.d('Mic mute: $value');
     }
   }
 

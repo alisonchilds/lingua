@@ -1,11 +1,14 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 
 import '../controllers/conversation_controller.dart';
 import '../models/conversation_models.dart';
+import '../models/session_history.dart';
 import '../router/app_router.dart';
 import '../theme/app_theme.dart';
 import '../widgets/translation_bubble.dart';
@@ -88,6 +91,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(conversationControllerProvider);
+    final controller = ref.read(conversationControllerProvider.notifier);
 
     ref.listen(conversationControllerProvider, (prev, next) {
       if ((prev?.messages.length ?? 0) < next.messages.length) {
@@ -114,22 +118,21 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
             onToggleTest: () => setState(() => _showTestInput = !_showTestInput),
             onSubmitTest: _submitTestInput,
             onStart: _startSession,
-            hasAudio: ref.read(conversationControllerProvider.notifier).hasAudio,
-            onReplay: (id) => ref
-                .read(conversationControllerProvider.notifier)
-                .replayMessage(id),
+            isMutedListenable: controller.isMutedNotifier,
+            onToggleMute: controller.toggleMute,
+            hasAudio: controller.hasAudio,
+            onReplay: controller.replayMessage,
           ),
           // ── Tab 1: Subtitles ──────────────────────────────────────────────
           _SubtitlesTab(
             state: state,
             scrollController: _subtitlesScrollController,
             onStart: _startSession,
+            isMutedListenable: controller.isMutedNotifier,
+            onToggleMute: controller.toggleMute,
           ),
           // ── Tab 2: History ────────────────────────────────────────────────
-          const _PlaceholderTab(
-            icon: Icons.history_rounded,
-            label: 'History coming soon',
-          ),
+          const _HistoryTab(),
           // ── Tab 3: Discover ───────────────────────────────────────────────
           const _PlaceholderTab(
             icon: Icons.language_rounded,
@@ -224,6 +227,8 @@ class _TranslateTab extends StatelessWidget {
     required this.onToggleTest,
     required this.onSubmitTest,
     required this.onStart,
+    required this.isMutedListenable,
+    required this.onToggleMute,
     required this.hasAudio,
     required this.onReplay,
   });
@@ -235,6 +240,8 @@ class _TranslateTab extends StatelessWidget {
   final VoidCallback? onToggleTest;
   final VoidCallback onSubmitTest;
   final VoidCallback onStart;
+  final ValueListenable<bool> isMutedListenable;
+  final VoidCallback onToggleMute;
   final bool Function(String id) hasAudio;
   final void Function(String id) onReplay;
 
@@ -282,6 +289,8 @@ class _TranslateTab extends StatelessWidget {
         _StatusBar(
           status: state.status,
           isSessionActive: state.isSessionActive,
+          isMutedListenable: isMutedListenable,
+          onToggleMute: onToggleMute,
           onToggleTest: kDebugMode ? onToggleTest : null,
           showTestInput: showTestInput,
         ),
@@ -672,64 +681,103 @@ class _StatusBar extends StatelessWidget {
   const _StatusBar({
     required this.status,
     required this.isSessionActive,
+    required this.isMutedListenable,
+    required this.onToggleMute,
     required this.onToggleTest,
     required this.showTestInput,
   });
 
   final ConversationStatus status;
   final bool isSessionActive;
+  final ValueListenable<bool> isMutedListenable;
+  final VoidCallback onToggleMute;
   final VoidCallback? onToggleTest;
   final bool showTestInput;
 
-  String _statusLabel() => switch (status) {
-        ConversationStatus.listening => 'Listening…',
-        ConversationStatus.translating => 'Translating…',
-        ConversationStatus.speaking => 'Speaking…',
-        ConversationStatus.error => 'Error',
-        _ => 'Starting…',
-      };
+  String _statusLabel(bool isMuted) {
+    if (isMuted) return 'Mic muted';
+    return switch (status) {
+      ConversationStatus.listening => 'Listening…',
+      ConversationStatus.translating => 'Translating…',
+      ConversationStatus.speaking => 'Speaking…',
+      ConversationStatus.error => 'Error',
+      _ => 'Starting…',
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
     if (!isSessionActive) return const SizedBox.shrink();
 
-    return Container(
-      color: AppTheme.cream,
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-      child: Row(
-        children: [
-          if (onToggleTest != null)
-            GestureDetector(
-              onTap: onToggleTest,
-              child: Icon(
-                showTestInput
-                    ? Icons.keyboard_hide_outlined
-                    : Icons.keyboard_outlined,
-                size: 20,
-                color: showTestInput
-                    ? AppTheme.magenta
-                    : const Color(0xFFAAAAAA),
-              ),
-            )
-          else
-            const SizedBox(width: 20),
-          Expanded(
-            child: Center(
-              child: Text(
-                _statusLabel(),
-                style: TextStyle(
-                  color: status == ConversationStatus.error
-                      ? AppTheme.errorColor
-                      : AppTheme.magenta,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 16,
+    return ValueListenableBuilder<bool>(
+      valueListenable: isMutedListenable,
+      builder: (context, isMuted, _) {
+        return Container(
+          color: AppTheme.cream,
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+          child: Row(
+            children: [
+              if (onToggleTest != null)
+                GestureDetector(
+                  onTap: onToggleTest,
+                  child: Icon(
+                    showTestInput
+                        ? Icons.keyboard_hide_outlined
+                        : Icons.keyboard_outlined,
+                    size: 20,
+                    color: showTestInput
+                        ? AppTheme.magenta
+                        : const Color(0xFFAAAAAA),
+                  ),
+                )
+              else
+                const SizedBox(width: 36),
+              Expanded(
+                child: Center(
+                  child: Text(
+                    _statusLabel(isMuted),
+                    style: TextStyle(
+                      color: isMuted
+                          ? const Color(0xFF888888)
+                          : status == ConversationStatus.error
+                              ? AppTheme.errorColor
+                              : AppTheme.magenta,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 16,
+                    ),
+                  ),
                 ),
               ),
-            ),
+              Tooltip(
+                message: isMuted ? 'Unmute microphone' : 'Mute microphone',
+                child: GestureDetector(
+                  onTap: onToggleMute,
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: isMuted
+                          ? AppTheme.redEnd.withValues(alpha: 0.14)
+                          : Colors.white,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: isMuted
+                            ? AppTheme.redEnd.withValues(alpha: 0.4)
+                            : const Color(0xFFE0DAD0),
+                      ),
+                    ),
+                    child: Icon(
+                      isMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
+                      size: 18,
+                      color: isMuted ? AppTheme.redEnd : AppTheme.dark,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 20),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -967,11 +1015,15 @@ class _SubtitlesTab extends StatelessWidget {
     required this.state,
     required this.scrollController,
     required this.onStart,
+    required this.isMutedListenable,
+    required this.onToggleMute,
   });
 
   final ConversationState state;
   final ScrollController scrollController;
   final VoidCallback onStart;
+  final ValueListenable<bool> isMutedListenable;
+  final VoidCallback onToggleMute;
 
   @override
   Widget build(BuildContext context) {
@@ -1061,8 +1113,317 @@ class _SubtitlesTab extends StatelessWidget {
         _StatusBar(
           status: state.status,
           isSessionActive: state.isSessionActive,
+          isMutedListenable: isMutedListenable,
+          onToggleMute: onToggleMute,
           onToggleTest: null,
           showTestInput: false,
+        ),
+      ],
+    );
+  }
+}
+
+// ── History tab ────────────────────────────────────────────────────────────────
+
+class _HistoryTab extends ConsumerStatefulWidget {
+  const _HistoryTab();
+
+  @override
+  ConsumerState<_HistoryTab> createState() => _HistoryTabState();
+}
+
+class _HistoryTabState extends ConsumerState<_HistoryTab> {
+  String _query = '';
+
+  void _openSession(ConversationSession session) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.cream,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return DraggableScrollableSheet(
+          initialChildSize: 0.72,
+          minChildSize: 0.4,
+          maxChildSize: 0.92,
+          expand: false,
+          builder: (_, scrollCtrl) => Column(
+            children: [
+              Container(
+                margin: const EdgeInsets.only(top: 10, bottom: 8),
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey[400],
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 8, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            session.title,
+                            style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.dark,
+                            ),
+                          ),
+                          Text(
+                            DateFormat('MMM d, y · h:mm a')
+                                .format(session.startedAt),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF888888),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Copy transcript',
+                      icon: const Icon(Icons.copy_rounded, size: 20),
+                      onPressed: () {
+                        final text = session.messages.map((m) {
+                          final orig = m.originalText.isNotEmpty
+                              ? '${m.originalText}\n'
+                              : '';
+                          return '[${m.fromLanguage} → ${m.toLanguage}]\n$orig${m.translatedText}';
+                        }).join('\n\n');
+                        Clipboard.setData(ClipboardData(text: text));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Transcript copied to clipboard'),
+                            duration: Duration(seconds: 2),
+                          ),
+                        );
+                      },
+                    ),
+                    IconButton(
+                      tooltip: 'Delete session',
+                      icon: const Icon(Icons.delete_outline_rounded,
+                          size: 20, color: AppTheme.redEnd),
+                      onPressed: () {
+                        ref
+                            .read(sessionHistoryProvider.notifier)
+                            .deleteSession(session.id);
+                        Navigator.of(ctx).pop();
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: ListView.builder(
+                  controller: scrollCtrl,
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  itemCount: session.messages.length,
+                  itemBuilder: (_, i) => TranslationBubble(
+                    message: session.messages[i],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _confirmClearAll() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear history?'),
+        content: const Text(
+          'This removes all saved conversation transcripts from this device.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Clear', style: TextStyle(color: AppTheme.redEnd)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await ref.read(sessionHistoryProvider.notifier).clearAll();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sessions = ref.watch(sessionHistoryProvider);
+    final q = _query.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? sessions
+        : sessions.where((s) {
+            if (s.title.toLowerCase().contains(q)) return true;
+            return s.messages.any((m) =>
+                m.originalText.toLowerCase().contains(q) ||
+                m.translatedText.toLowerCase().contains(q));
+          }).toList();
+
+    if (sessions.isEmpty) {
+      return const _PlaceholderTab(
+        icon: Icons.history_rounded,
+        label: 'Saved conversations will appear here',
+      );
+    }
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 12, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  decoration: InputDecoration(
+                    hintText: 'Search transcripts…',
+                    prefixIcon: const Icon(Icons.search, size: 20),
+                    fillColor: Colors.white,
+                    filled: true,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                  onChanged: (v) => setState(() => _query = v),
+                ),
+              ),
+              const SizedBox(width: 6),
+              TextButton(
+                onPressed: _confirmClearAll,
+                child: const Text(
+                  'Clear',
+                  style: TextStyle(color: AppTheme.redEnd, fontSize: 13),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: filtered.isEmpty
+              ? const _PlaceholderTab(
+                  icon: Icons.search_off_rounded,
+                  label: 'No matching conversations',
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 20),
+                  itemCount: filtered.length,
+                  itemBuilder: (_, i) {
+                    final s = filtered[i];
+                    final preview = s.messages.isNotEmpty
+                        ? s.messages.first.translatedText
+                        : '';
+                    final count = s.messages.length;
+                    return GestureDetector(
+                      onTap: () => _openSession(s),
+                      child: Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.05),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    s.title,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 15,
+                                      color: AppTheme.dark,
+                                    ),
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.magenta
+                                        .withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    s.mode == AppMode.subtitles
+                                        ? 'Subtitles'
+                                        : 'Translate',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppTheme.magenta,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (preview.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                preview,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  color: Color(0xFF444444),
+                                  height: 1.35,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Text(
+                                  DateFormat('MMM d · h:mm a')
+                                      .format(s.startedAt),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Color(0xFF888888),
+                                  ),
+                                ),
+                                const Spacer(),
+                                Text(
+                                  '$count phrase${count == 1 ? '' : 's'}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Color(0xFF888888),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
         ),
       ],
     );

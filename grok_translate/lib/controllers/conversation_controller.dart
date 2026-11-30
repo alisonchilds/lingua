@@ -1,12 +1,13 @@
 import 'dart:async';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logger/logger.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/conversation_models.dart';
 import '../models/grok_api_models.dart';
+import '../models/session_history.dart';
 import '../services/audio_player_service.dart';
 import '../services/grok_api_service.dart';
 import '../services/grok_audio_service.dart';
@@ -42,6 +43,36 @@ final audioPlayerServiceProvider = Provider<AudioPlayerService>((ref) {
   return svc;
 });
 
+/// Persisted list of completed conversation sessions (newest first).
+class SessionHistoryNotifier extends StateNotifier<List<ConversationSession>> {
+  SessionHistoryNotifier(this._prefs) : super(_prefs.getSessionHistory());
+
+  final PreferencesService _prefs;
+
+  Future<void> addSession(ConversationSession session) async {
+    final updated = [session, ...state];
+    state = updated;
+    await _prefs.saveSessionHistory(updated);
+  }
+
+  Future<void> deleteSession(String id) async {
+    final updated = state.where((s) => s.id != id).toList();
+    state = updated;
+    await _prefs.saveSessionHistory(updated);
+  }
+
+  Future<void> clearAll() async {
+    state = const [];
+    await _prefs.saveSessionHistory(const []);
+  }
+}
+
+final sessionHistoryProvider =
+    StateNotifierProvider<SessionHistoryNotifier, List<ConversationSession>>(
+        (ref) {
+  return SessionHistoryNotifier(ref.watch(preferencesServiceProvider));
+});
+
 /// Main conversation state provider.
 final conversationControllerProvider =
     StateNotifierProvider<ConversationController, ConversationState>((ref) {
@@ -50,6 +81,7 @@ final conversationControllerProvider =
     audioService: ref.watch(grokAudioServiceProvider),
     playerService: ref.watch(audioPlayerServiceProvider),
     prefsService: ref.watch(preferencesServiceProvider),
+    historyNotifier: ref.read(sessionHistoryProvider.notifier),
   );
 });
 
@@ -80,10 +112,12 @@ class ConversationController extends StateNotifier<ConversationState> {
     required GrokAudioService audioService,
     required AudioPlayerService playerService,
     required PreferencesService prefsService,
+    required SessionHistoryNotifier historyNotifier,
   })  : _api = apiService,
         _audio = audioService,
         _player = playerService,
         _prefs = prefsService,
+        _history = historyNotifier,
         super(const ConversationState()) {
     _init();
   }
@@ -92,8 +126,14 @@ class ConversationController extends StateNotifier<ConversationState> {
   final GrokAudioService _audio;
   final AudioPlayerService _player;
   final PreferencesService _prefs;
+  final SessionHistoryNotifier _history;
   final Logger _log = Logger(printer: PrettyPrinter(methodCount: 0));
   final _uuid = const Uuid();
+
+  /// Reactive mute toggle for active sessions without tearing down the socket.
+  final ValueNotifier<bool> isMutedNotifier = ValueNotifier<bool>(false);
+
+  DateTime? _sessionStartedAt;
 
   StreamSubscription? _apiEventSub;
   StreamSubscription? _micSub;
@@ -237,6 +277,10 @@ class ConversationController extends StateNotifier<ConversationState> {
   Future<void> startSession() async {
     if (state.isSessionActive) await endSession();
 
+    _sessionStartedAt = DateTime.now();
+    _audio.setMuted(false);
+    isMutedNotifier.value = false;
+
     state = state.copyWith(
       isSessionActive: true,
       errorMessage: null,
@@ -266,8 +310,39 @@ class ConversationController extends StateNotifier<ConversationState> {
         'waiting for session.updated before mic.');
   }
 
-  /// End the session and release all resources.
+  /// Toggle microphone mute during an active session.
+  void toggleMute() {
+    if (!state.isSessionActive) return;
+    final next = !isMutedNotifier.value;
+    _audio.setMuted(next);
+    isMutedNotifier.value = next;
+  }
+
+  /// End the session, save non-empty transcript to History, and release resources.
   Future<void> endSession() async {
+    if (state.messages.isNotEmpty) {
+      final cfg = state.languageConfig ?? const LanguageConfig();
+      final myLang = _prefs.getMyLanguageName();
+      final l1 = cfg.lang1Name == 'Auto Detect' ? myLang : cfg.lang1Name;
+      final l2 = cfg.autoDetect
+          ? (state.detectedLang2 ?? 'Auto')
+          : cfg.lang2Name;
+      await _history.addSession(
+        ConversationSession(
+          id: _uuid.v4(),
+          startedAt: _sessionStartedAt ?? state.messages.first.timestamp,
+          endedAt: DateTime.now(),
+          mode: state.appMode,
+          lang1Name: l1,
+          lang2Name: l2,
+          messages: List<TranslationMessage>.unmodifiable(state.messages),
+        ),
+      );
+    }
+    _sessionStartedAt = null;
+    isMutedNotifier.value = false;
+    _audio.setMuted(false);
+
     _pendingSessionReady = false;
     _transcriptDebounce?.cancel();
     _postPlaybackTimer?.cancel();
@@ -1293,6 +1368,7 @@ class ConversationController extends StateNotifier<ConversationState> {
     _micSub?.cancel();
     _connectionSub?.cancel();
     _playerSub?.cancel();
+    isMutedNotifier.dispose();
     super.dispose();
   }
 }
