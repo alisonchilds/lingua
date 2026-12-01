@@ -18,7 +18,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   late String _myLangCode;
   late String _voiceId;
 
-  // Custom voice fetch state
   final _voiceService = VoiceService();
   List<GrokVoice> _customVoices = [];
   bool _loadingVoices = false;
@@ -47,10 +46,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           _loadingVoices = false;
         });
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() {
-          _voiceLoadError = 'Could not load cloned voices. Tap refresh to retry.';
+          _voiceLoadError =
+              'Could not load cloned voices. Tap refresh to retry.';
           _loadingVoices = false;
         });
       }
@@ -74,74 +74,93 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget build(BuildContext context) {
     final state = ref.watch(conversationControllerProvider);
     final controller = ref.read(conversationControllerProvider.notifier);
-    final theme = Theme.of(context);
 
     return Scaffold(
-      backgroundColor: AppTheme.cream,
+      backgroundColor: AppTheme.bg,
       appBar: AppBar(
-        backgroundColor: AppTheme.dark,
-        foregroundColor: Colors.white,
+        backgroundColor: AppTheme.console,
+        foregroundColor: AppTheme.textPrimary,
         title: const Text(
-          'Settings',
-          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
+          'PREFERENCES',
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontSize: 13,
+            letterSpacing: 1.4,
+          ),
+        ),
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: AppTheme.border),
         ),
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+        padding: const EdgeInsets.fromLTRB(16, 18, 16, 36),
         children: [
-          // ── My Language ────────────────────────────────────────────────────
+          // ── Language ───────────────────────────────────────────────────────
           const _SectionHeader('Language'),
-          _SettingsCard(
+          _SettingsPanel(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   LanguageSelector(
-                    label: 'My Language',
+                    label: 'Primary Language',
                     selectedCode: _myLangCode,
                     showAuto: false,
                     onChanged: _setMyLanguage,
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Your primary language. Used as the default source '
-                    'language in auto-detect mode.',
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: const Color(0xFF777777)),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Default source language for Translate auto-detect mode.',
+                    style: TextStyle(
+                      color: AppTheme.textMuted,
+                      fontSize: 12,
+                      height: 1.4,
+                    ),
                   ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 20),
 
           // ── Voice ──────────────────────────────────────────────────────────
-          const _SectionHeader('Translation Voice'),
-          _SettingsCard(
+          const _SectionHeader('Voice Engine'),
+          _SettingsPanel(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
                   child: Row(
                     children: [
                       const Text(
                         'BUILT-IN VOICES',
                         style: TextStyle(
-                          color: AppTheme.magenta,
-                          fontSize: 11,
-                          letterSpacing: 0.9,
+                          color: AppTheme.textMuted,
+                          fontSize: 10,
+                          letterSpacing: 1.0,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
                       const Spacer(),
                       if (state.isSessionActive)
-                        const Text(
-                          'Applies live',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: Color(0xFF888888),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AppTheme.meterGreen.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Text(
+                            'LIVE',
+                            style: TextStyle(
+                              fontSize: 9,
+                              letterSpacing: 0.8,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.meterGreen,
+                            ),
                           ),
                         ),
                     ],
@@ -152,31 +171,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       selected: _voiceId == v.id,
                       onTap: () => _selectVoice(v.id),
                     )),
-
-                // ── My Cloned Voices ──────────────────────────────────────
-                const Divider(height: 1, color: Color(0xFFF0EBE3)),
+                const Divider(height: 1, color: AppTheme.borderSubtle),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+                  padding: const EdgeInsets.fromLTRB(14, 10, 8, 4),
                   child: Row(
                     children: [
                       const Expanded(
                         child: Text(
-                          'MY CLONED VOICES',
+                          'CLONED VOICES',
                           style: TextStyle(
-                            color: AppTheme.magenta,
-                            fontSize: 11,
-                            letterSpacing: 0.9,
+                            color: AppTheme.textMuted,
+                            fontSize: 10,
+                            letterSpacing: 1.0,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),
                       if (!_loadingVoices)
                         IconButton(
-                          icon: const Icon(Icons.refresh_rounded, size: 18),
+                          icon: const Icon(Icons.refresh_rounded, size: 17),
                           tooltip: 'Refresh',
                           onPressed: _loadCustomVoices,
                           padding: EdgeInsets.zero,
-                          color: const Color(0xFF777777),
+                          constraints: const BoxConstraints(
+                              minWidth: 32, minHeight: 32),
+                          color: AppTheme.textSecondary,
                         ),
                     ],
                   ),
@@ -186,42 +205,42 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     padding: EdgeInsets.symmetric(vertical: 16),
                     child: Center(
                       child: SizedBox(
-                        width: 20,
-                        height: 20,
+                        width: 18,
+                        height: 18,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: AppTheme.magenta,
+                          color: AppTheme.accent,
                         ),
                       ),
                     ),
                   )
                 else if (_voiceLoadError != null)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+                    padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
                     child: Text(
                       _voiceLoadError!,
-                      style: theme.textTheme.bodySmall
-                          ?.copyWith(color: AppTheme.errorColor),
+                      style: const TextStyle(
+                          color: AppTheme.errorColor, fontSize: 12),
                     ),
                   )
                 else if (_customVoices.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(14, 2, 14, 14),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'No cloned voices yet.',
-                          style: theme.textTheme.bodySmall
-                              ?.copyWith(color: const Color(0xFF777777)),
+                          'No cloned voices found.',
+                          style: TextStyle(
+                              color: AppTheme.textSecondary, fontSize: 13),
                         ),
-                        const SizedBox(height: 6),
+                        SizedBox(height: 5),
                         Text(
-                          'Record ~90 s at console.x.ai → Voice Library → Clone Voice. '
-                          'Tap ↺ above after creating one to load it here.\n'
-                          'US only (excluding Illinois).',
-                          style: theme.textTheme.bodySmall
-                              ?.copyWith(color: const Color(0xFF999999)),
+                          'Record ~90 s at console.x.ai → Voice Library → Clone Voice, then tap refresh above.',
+                          style: TextStyle(
+                              color: AppTheme.textMuted,
+                              fontSize: 12,
+                              height: 1.4),
                         ),
                       ],
                     ),
@@ -232,168 +251,130 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         selected: _voiceId == v.id,
                         onTap: () => _selectVoice(v.id),
                       )),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(14, 6, 14, 12),
                     child: Text(
-                      'Tap ↺ to refresh after adding new voices in the xAI console.',
-                      style: theme.textTheme.bodySmall
-                          ?.copyWith(color: const Color(0xFF999999)),
+                      'Tap refresh after adding new voices in the xAI console.',
+                      style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
                     ),
                   ),
                 ],
               ],
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 20),
 
           // ── Display ────────────────────────────────────────────────────────
           const _SectionHeader('Display'),
-          _SettingsCard(
+          _SettingsPanel(
             child: SwitchListTile(
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
               secondary: const Icon(Icons.closed_caption_outlined,
-                  color: AppTheme.magenta),
-              activeColor: AppTheme.magenta,
-              title: const Text('Live subtitles',
-                  style: TextStyle(fontWeight: FontWeight.w600)),
+                  color: AppTheme.accent, size: 20),
+              title: const Text(
+                'Live transcripts',
+                style: TextStyle(
+                  color: AppTheme.textPrimary,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 14,
+                ),
+              ),
               subtitle: const Text(
-                'On Translate: show text while listening. Off: audio only.',
-                style: TextStyle(color: Color(0xFF777777), fontSize: 13),
+                'Show text cards while listening. Disable for audio only.',
+                style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
               ),
               value: state.subtitlesEnabled,
               onChanged: (_) => controller.toggleSubtitles(),
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 20),
 
-          // ── VAD settings ───────────────────────────────────────────────────
+          // ── Voice Detection (VAD) ──────────────────────────────────────────
           const _SectionHeader('Voice Detection (VAD)'),
-          _SettingsCard(
+          _SettingsPanel(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('Sensitivity threshold',
-                          style: TextStyle(
-                              fontWeight: FontWeight.w500, fontSize: 14)),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: AppTheme.magenta.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          state.vadThreshold.toStringAsFixed(2),
-                          style: const TextStyle(
-                            color: AppTheme.magenta,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 12,
-                          ),
+                      const Text(
+                        'Sensitivity threshold',
+                        style: TextStyle(
+                          color: AppTheme.textPrimary,
+                          fontWeight: FontWeight.w500,
+                          fontSize: 13,
                         ),
                       ),
+                      _ValueReadout(state.vadThreshold.toStringAsFixed(2)),
                     ],
                   ),
-                  SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      activeTrackColor: AppTheme.magenta,
-                      thumbColor: AppTheme.magenta,
-                      inactiveTrackColor:
-                          AppTheme.magenta.withValues(alpha: 0.2),
-                    ),
-                    child: Slider(
-                      value: state.vadThreshold,
-                      min: 0.3,
-                      max: 0.9,
-                      divisions: 12,
-                      label: state.vadThreshold.toStringAsFixed(2),
-                      onChanged: controller.setVadThreshold,
-                    ),
+                  Slider(
+                    value: state.vadThreshold,
+                    min: 0.3,
+                    max: 0.9,
+                    divisions: 12,
+                    label: state.vadThreshold.toStringAsFixed(2),
+                    onChanged: controller.setVadThreshold,
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Lower = more sensitive to quiet speech. Default: 0.70. '
-                    'Changes apply immediately during an active session.',
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: const Color(0xFF777777)),
+                  const Text(
+                    'Lower catches quieter speech. Default: 0.70. Applies live.',
+                    style: TextStyle(color: AppTheme.textMuted, fontSize: 11.5),
                   ),
-                  const Divider(height: 24, color: Color(0xFFF0EBE3)),
+                  const Divider(height: 24, color: AppTheme.borderSubtle),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('Silence duration (ms)',
-                          style: TextStyle(
-                              fontWeight: FontWeight.w500, fontSize: 14)),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: AppTheme.magenta.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          '${state.vadSilenceDurationMs} ms',
-                          style: const TextStyle(
-                            color: AppTheme.magenta,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 12,
-                          ),
+                      const Text(
+                        'Silence gate',
+                        style: TextStyle(
+                          color: AppTheme.textPrimary,
+                          fontWeight: FontWeight.w500,
+                          fontSize: 13,
                         ),
                       ),
+                      _ValueReadout('${state.vadSilenceDurationMs} ms'),
                     ],
                   ),
-                  SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      activeTrackColor: AppTheme.magenta,
-                      thumbColor: AppTheme.magenta,
-                      inactiveTrackColor:
-                          AppTheme.magenta.withValues(alpha: 0.2),
-                    ),
-                    child: Slider(
-                      value: state.vadSilenceDurationMs.toDouble(),
-                      min: 200,
-                      max: 800,
-                      divisions: 12,
-                      label: '${state.vadSilenceDurationMs} ms',
-                      onChanged: (v) =>
-                          controller.setVadSilenceDuration(v.round()),
-                    ),
+                  Slider(
+                    value: state.vadSilenceDurationMs.toDouble(),
+                    min: 200,
+                    max: 800,
+                    divisions: 12,
+                    label: '${state.vadSilenceDurationMs} ms',
+                    onChanged: (v) =>
+                        controller.setVadSilenceDuration(v.round()),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Time after speech stops before translation triggers. '
-                    'Default: 300 ms. Changes apply immediately during an active session.',
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: const Color(0xFF777777)),
+                  const Text(
+                    'Pause length before translation fires. Default: 300 ms. Applies live.',
+                    style: TextStyle(color: AppTheme.textMuted, fontSize: 11.5),
                   ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 20),
 
-          // ── About ──────────────────────────────────────────────────────────
-          const _SectionHeader('About'),
-          _SettingsCard(
+          // ── Engine Info ────────────────────────────────────────────────────
+          const _SectionHeader('Audio Engine'),
+          const _SettingsPanel(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: EdgeInsets.all(14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const _InfoRow('App', 'Babelfish v1.0.0'),
-                  const _InfoRow('API endpoint', 'wss://api.x.ai/v1/realtime'),
-                  const _InfoRow('Audio format', 'PCM16 · 16 kHz · Mono'),
-                  const _InfoRow('VAD mode', 'server_vad'),
-                  const _InfoRow('Auth', 'Server-side proxy (no key on device)'),
-                  const SizedBox(height: 12),
+                  _InfoRow('Build', 'Babelfish v1.0.0'),
+                  _InfoRow('Endpoint', 'wss://api.x.ai/v1/realtime'),
+                  _InfoRow('Format', 'PCM16 · 16 kHz · Mono'),
+                  _InfoRow('VAD', 'server_vad'),
+                  _InfoRow('Auth', 'Cloudflare Worker proxy'),
+                  SizedBox(height: 10),
                   Text(
-                    'Echo cancellation uses browser/device AEC plus playback gating. '
-                    'Bluetooth per-earbud routing is out of scope.',
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: const Color(0xFF888888)),
+                    'Echo cancellation uses device/browser AEC plus playback gating.',
+                    style: TextStyle(color: AppTheme.textMuted, fontSize: 11.5),
                   ),
                 ],
               ),
@@ -405,23 +386,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 }
 
-class _SettingsCard extends StatelessWidget {
-  const _SettingsCard({required this.child});
+class _SettingsPanel extends StatelessWidget {
+  const _SettingsPanel({required this.child});
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.border),
       ),
       clipBehavior: Clip.antiAlias,
       child: child,
@@ -436,14 +411,53 @@ class _SectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8, left: 4),
+      padding: const EdgeInsets.only(bottom: 8, left: 2),
+      child: Row(
+        children: [
+          Container(
+            width: 5,
+            height: 5,
+            margin: const EdgeInsets.only(right: 7),
+            decoration: const BoxDecoration(
+              color: AppTheme.accent,
+              shape: BoxShape.circle,
+            ),
+          ),
+          Text(
+            title.toUpperCase(),
+            style: const TextStyle(
+              color: AppTheme.textSecondary,
+              fontSize: 10.5,
+              letterSpacing: 1.3,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ValueReadout extends StatelessWidget {
+  const _ValueReadout(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceRaised,
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: AppTheme.border),
+      ),
       child: Text(
-        title.toUpperCase(),
+        text,
         style: const TextStyle(
-          color: AppTheme.magenta,
-          fontSize: 11,
-          letterSpacing: 1.2,
+          color: AppTheme.accent,
           fontWeight: FontWeight.w700,
+          fontSize: 11.5,
+          fontFeatures: [FontFeature.tabularFigures()],
         ),
       ),
     );
@@ -462,32 +476,39 @@ class _VoiceTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return InkWell(
       onTap: onTap,
       child: Container(
-        color: selected
-            ? AppTheme.magenta.withValues(alpha: 0.06)
-            : Colors.transparent,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+        decoration: BoxDecoration(
+          color: selected
+              ? AppTheme.accent.withValues(alpha: 0.08)
+              : Colors.transparent,
+          border: Border(
+            left: BorderSide(
+              color: selected ? AppTheme.accent : Colors.transparent,
+              width: 2.5,
+            ),
+          ),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         child: Row(
           children: [
             if (voice.isCustom)
               Container(
                 margin: const EdgeInsets.only(right: 10),
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
                 decoration: BoxDecoration(
-                  color: AppTheme.magenta.withValues(alpha: 0.14),
+                  color: AppTheme.accent.withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(4),
                 ),
                 child: const Text(
                   'CLONE',
                   style: TextStyle(
-                    color: AppTheme.magenta,
+                    color: AppTheme.accent,
                     fontWeight: FontWeight.w700,
                     fontSize: 9,
-                    letterSpacing: 0.6,
+                    letterSpacing: 0.7,
                   ),
                 ),
               )
@@ -495,11 +516,9 @@ class _VoiceTile extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(right: 10),
                 child: Icon(
-                  Icons.record_voice_over_outlined,
-                  size: 18,
-                  color: selected
-                      ? AppTheme.magenta
-                      : const Color(0xFF888888),
+                  Icons.graphic_eq_rounded,
+                  size: 16,
+                  color: selected ? AppTheme.accent : AppTheme.textMuted,
                 ),
               ),
             Expanded(
@@ -508,25 +527,26 @@ class _VoiceTile extends StatelessWidget {
                 children: [
                   Text(
                     voice.name,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight:
-                          selected ? FontWeight.w700 : FontWeight.w500,
-                      color: AppTheme.dark,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: AppTheme.textPrimary,
                     ),
                   ),
                   Text(
                     voice.description,
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: const Color(0xFF777777)),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textMuted,
+                    ),
                   ),
                 ],
               ),
             ),
             if (selected)
-              const Icon(Icons.check_circle_rounded,
-                  size: 20, color: AppTheme.magenta)
+              const Icon(Icons.check_rounded, size: 18, color: AppTheme.accent)
             else
-              const SizedBox(width: 20),
+              const SizedBox(width: 18),
           ],
         ),
       ),
@@ -541,25 +561,31 @@ class _InfoRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            width: 115,
+            width: 96,
             child: Text(
-              label,
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: const Color(0xFF888888)),
+              label.toUpperCase(),
+              style: const TextStyle(
+                color: AppTheme.textMuted,
+                fontSize: 10.5,
+                letterSpacing: 0.6,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
           Expanded(
             child: Text(
               value,
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: AppTheme.dark),
+              style: const TextStyle(
+                color: AppTheme.textSecondary,
+                fontSize: 12.5,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
             ),
           ),
         ],

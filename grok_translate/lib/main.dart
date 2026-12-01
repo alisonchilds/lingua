@@ -28,9 +28,9 @@ class GrokTranslateApp extends ConsumerWidget {
     return MaterialApp.router(
       title: 'Babelfish',
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.light,
-      darkTheme: AppTheme.dark_,
-      themeMode: ThemeMode.light, // always light — the dark areas are custom-painted
+      theme: AppTheme.darkTheme,
+      darkTheme: AppTheme.darkTheme,
+      themeMode: ThemeMode.dark,
       routerConfig: AppRouter.router,
     );
   }

@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -31,17 +29,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
   // UI view modes
   bool _faceToFaceMode = false;
   double _subtitleFontSize = 28.0;
-  bool _subtitleTheatreMode = false;
+  bool _subtitleBlackoutMode = false;
 
   // Test input
   final _testInputController = TextEditingController();
   bool _showTestInput = false;
-
-  @override
-  void initState() {
-    super.initState();
-    // Session starts only when the user taps the Listen circle — not automatically.
-  }
 
   void _startSession() {
     ref.read(conversationControllerProvider.notifier).startSession();
@@ -62,7 +54,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
     if (ctrl.hasClients) {
       ctrl.animateTo(
         ctrl.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 280),
+        duration: const Duration(milliseconds: 260),
         curve: Curves.easeOut,
       );
     }
@@ -70,11 +62,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
 
   Future<void> _endSession() async {
     await ref.read(conversationControllerProvider.notifier).endSession();
-    // Return to the idle circle — user taps it again to restart.
   }
 
-  /// Called when the user taps a bottom-nav tab.
-  /// Ends any active session and switches the app mode to match the new tab.
   Future<void> _onTabChanged(int index) async {
     if (index == _currentTab) return;
     final notifier = ref.read(conversationControllerProvider.notifier);
@@ -144,7 +133,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Detected partner language: ${next.detectedLang2}'),
-            behavior: SnackBarBehavior.floating,
             duration: const Duration(seconds: 2),
           ),
         );
@@ -152,9 +140,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
     });
 
     return Scaffold(
-      backgroundColor: (_currentTab == 1 && _subtitleTheatreMode)
-          ? const Color(0xFF0D0D0F)
-          : AppTheme.cream,
+      backgroundColor:
+          (_currentTab == 1 && _subtitleBlackoutMode)
+              ? AppTheme.bgPure
+              : AppTheme.bg,
       appBar: _BabelfishAppBar(
         state: state,
         showFaceToFaceToggle: _currentTab == 0,
@@ -189,12 +178,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
             state: state,
             scrollController: _subtitlesScrollController,
             fontSize: _subtitleFontSize,
-            theatreMode: _subtitleTheatreMode,
+            blackoutMode: _subtitleBlackoutMode,
             onFontSizeDelta: (delta) => setState(() {
               _subtitleFontSize = (_subtitleFontSize + delta).clamp(20.0, 42.0);
             }),
-            onToggleTheatreMode: () =>
-                setState(() => _subtitleTheatreMode = !_subtitleTheatreMode),
+            onToggleBlackoutMode: () =>
+                setState(() => _subtitleBlackoutMode = !_subtitleBlackoutMode),
             onStart: _startSession,
             subtitleLanguageListenable: controller.subtitleLanguageNotifier,
             onSelectSubtitleLanguage: (lang) =>
@@ -217,7 +206,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
   }
 }
 
-// ── App bar ────────────────────────────────────────────────────────────────────
+// ── Top studio console bar ─────────────────────────────────────────────────────
 
 class _BabelfishAppBar extends StatelessWidget implements PreferredSizeWidget {
   const _BabelfishAppBar({
@@ -236,54 +225,46 @@ class _BabelfishAppBar extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback? onEnd;
 
   @override
-  Size get preferredSize => const Size.fromHeight(kToolbarHeight);
+  Size get preferredSize => const Size.fromHeight(54);
 
   @override
   Widget build(BuildContext context) {
-    final dotColor = !state.isSessionActive
+    final ledColor = !state.isSessionActive
         ? null
         : state.isConnected
-            ? const Color(0xFF34C759)
-            : const Color(0xFFFFB800);
+            ? AppTheme.meterGreen
+            : AppTheme.meterAmber;
 
     return AppBar(
-      backgroundColor: AppTheme.dark,
+      backgroundColor: AppTheme.console,
+      toolbarHeight: 54,
       leading: Padding(
         padding: const EdgeInsets.only(left: 16),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: AppTheme.magenta,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Center(
-                child: Text('🐟', style: TextStyle(fontSize: 16)),
-              ),
-            ),
-            const SizedBox(width: 8),
+            const _BabelfishMark(),
+            const SizedBox(width: 10),
             const Text(
-              'Babelfish',
+              'BABELFISH',
               style: TextStyle(
-                color: Colors.white,
+                color: AppTheme.textPrimary,
                 fontWeight: FontWeight.w700,
-                fontSize: 18,
+                fontSize: 13.5,
+                letterSpacing: 1.6,
               ),
             ),
-            if (dotColor != null) ...[
-              const SizedBox(width: 7),
+            if (ledColor != null) ...[
+              const SizedBox(width: 8),
               Container(
-                width: 8,
-                height: 8,
+                width: 7,
+                height: 7,
                 decoration: BoxDecoration(
-                  color: dotColor,
+                  color: ledColor,
                   shape: BoxShape.circle,
                   boxShadow: [
                     BoxShadow(
-                      color: dotColor.withValues(alpha: 0.6),
+                      color: ledColor.withValues(alpha: 0.7),
                       blurRadius: 6,
                     ),
                   ],
@@ -293,7 +274,7 @@ class _BabelfishAppBar extends StatelessWidget implements PreferredSizeWidget {
           ],
         ),
       ),
-      leadingWidth: 176,
+      leadingWidth: 196,
       actions: [
         if (showFaceToFaceToggle)
           IconButton(
@@ -302,25 +283,86 @@ class _BabelfishAppBar extends StatelessWidget implements PreferredSizeWidget {
                 ? 'Exit face-to-face split view'
                 : 'Face-to-face split view',
             icon: _SplitScreenIcon(
-              color: faceToFaceMode ? AppTheme.magenta : Colors.white70,
+              color:
+                  faceToFaceMode ? AppTheme.accent : AppTheme.textSecondary,
             ),
           ),
         if (onEnd != null)
-          IconButton(
-            onPressed: onEnd,
-            tooltip: 'End session',
-            icon: const Icon(Icons.stop_circle_rounded),
-            color: AppTheme.redEnd,
-            iconSize: 28,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Tooltip(
+              message: 'Stop session',
+              child: GestureDetector(
+                onTap: onEnd,
+                child: Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: AppTheme.redEnd.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(7),
+                    border: Border.all(
+                      color: AppTheme.redEnd.withValues(alpha: 0.5),
+                    ),
+                  ),
+                  child: const Icon(
+                    Icons.stop_rounded,
+                    color: AppTheme.redEnd,
+                    size: 18,
+                  ),
+                ),
+              ),
+            ),
           ),
         IconButton(
-          icon: const Icon(Icons.settings_outlined, color: Colors.white),
+          icon: const Icon(Icons.tune_rounded,
+              color: AppTheme.textSecondary, size: 21),
+          tooltip: 'Preferences',
           onPressed: onSettings,
         ),
         const SizedBox(width: 4),
       ],
     );
   }
+}
+
+/// Minimal geometric audio-bars emblem in the style of Ableton Live.
+class _BabelfishMark extends StatelessWidget {
+  const _BabelfishMark();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 28,
+      height: 28,
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          _markBar(10, AppTheme.textPrimary),
+          const SizedBox(width: 2.2),
+          _markBar(15, AppTheme.textPrimary),
+          const SizedBox(width: 2.2),
+          _markBar(12, AppTheme.accent),
+          const SizedBox(width: 2.2),
+          _markBar(7, AppTheme.textSecondary),
+        ],
+      ),
+    );
+  }
+
+  Widget _markBar(double height, Color color) => Container(
+        width: 2.4,
+        height: height,
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(1),
+        ),
+      );
 }
 
 /// Custom split-screen icon: outlined (line) pane on top, filled pane on bottom.
@@ -331,8 +373,8 @@ class _SplitScreenIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 22,
-      height: 22,
+      width: 21,
+      height: 21,
       child: CustomPaint(painter: _SplitScreenIconPainter(color)),
     );
   }
@@ -344,17 +386,16 @@ class _SplitScreenIconPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const strokeWidth = 1.8;
+    const strokeWidth = 1.7;
     const halfStroke = strokeWidth / 2;
     const hPad = 2.0;
     const vPad = 2.5;
     const gap = 2.6;
-    const radius = Radius.circular(2.5);
 
     final paneWidth = size.width - hPad * 2;
     final paneHeight = (size.height - vPad * 2 - gap) / 2;
 
-    // Top pane — outlined (line version), inset by halfStroke so outer bounds match
+    // Top pane — outlined (line version)
     final topRect = RRect.fromRectAndRadius(
       Rect.fromLTWH(
         hPad + halfStroke,
@@ -362,23 +403,27 @@ class _SplitScreenIconPainter extends CustomPainter {
         paneWidth - strokeWidth,
         paneHeight - strokeWidth,
       ),
-      const Radius.circular(2.0),
+      const Radius.circular(1.8),
     );
-    final strokePaint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth;
-    canvas.drawRRect(topRect, strokePaint);
+    canvas.drawRRect(
+      topRect,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth,
+    );
 
     // Bottom pane — solid fill version
     final bottomRect = RRect.fromRectAndRadius(
       Rect.fromLTWH(hPad, vPad + paneHeight + gap, paneWidth, paneHeight),
-      radius,
+      const Radius.circular(2.2),
     );
-    final fillPaint = Paint()
-      ..color = color
-      ..style = PaintingStyle.fill;
-    canvas.drawRRect(bottomRect, fillPaint);
+    canvas.drawRRect(
+      bottomRect,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.fill,
+    );
   }
 
   @override
@@ -425,17 +470,12 @@ class _TranslateTab extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        // ── Language pill selector ─────────────────────────────────────────
         _LanguagePills(state: state),
-
-        // ── Error banner ───────────────────────────────────────────────────
         if (state.status == ConversationStatus.error &&
             state.errorMessage != null)
           _ErrorBanner(message: state.errorMessage!),
-
         if (state.isSessionActive && !state.isConnected)
           const _ReconnectBanner(),
-
         Expanded(
           child: faceToFaceMode
               ? _FaceToFaceView(
@@ -463,14 +503,12 @@ class _TranslateTab extends StatelessWidget {
                       replayingIdListenable: replayingIdListenable,
                     ),
         ),
-
         if (kDebugMode && showTestInput)
           _TestInputBar(
             controller: testInputController,
             onSubmit: onSubmitTest,
             isActive: state.isSessionActive,
           ),
-
         _StatusBar(
           status: state.status,
           isSessionActive: state.isSessionActive,
@@ -507,10 +545,8 @@ class _FaceToFaceView extends StatelessWidget {
     final lang2 =
         cfg.autoDetect ? (state.detectedLang2 ?? 'Partner') : cfg.lang2Name;
 
-    // Partner sees messages spoken by user1 (translated into partner's language)
     final partnerMsgs =
         state.messages.where((m) => m.speaker == Speaker.user1).toList();
-    // User sees messages spoken by user2 (translated into user's language)
     final myMsgs =
         state.messages.where((m) => m.speaker == Speaker.user2).toList();
 
@@ -519,13 +555,12 @@ class _FaceToFaceView extends StatelessWidget {
 
     return Column(
       children: [
-        // ── Partner half (rotated 180°) ───────────────────────────────────
         Expanded(
           child: RotatedBox(
             quarterTurns: 2,
             child: _SplitHalf(
               langLabel: lang2,
-              accentColor: const Color(0xFF3A86FF),
+              accentColor: AppTheme.cyan,
               primaryText: lastForPartner?.translatedText,
               secondaryText: lastForPartner?.originalText,
               placeholder: state.isSessionActive
@@ -534,21 +569,24 @@ class _FaceToFaceView extends StatelessWidget {
             ),
           ),
         ),
-
-        // ── Center bar ────────────────────────────────────────────────────
         Container(
-          color: AppTheme.dark,
+          decoration: const BoxDecoration(
+            color: AppTheme.console,
+            border: Border.symmetric(
+              horizontal: BorderSide(color: AppTheme.border),
+            ),
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text(
-                'FACE-TO-FACE',
+              const Text(
+                'SPLIT MONITOR',
                 style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.55),
+                  color: AppTheme.textMuted,
                   fontSize: 10,
                   fontWeight: FontWeight.w700,
-                  letterSpacing: 1.2,
+                  letterSpacing: 1.3,
                 ),
               ),
               if (!state.isSessionActive) ...[
@@ -557,22 +595,24 @@ class _FaceToFaceView extends StatelessWidget {
                   onTap: onStart,
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 5),
+                        horizontal: 12, vertical: 5),
                     decoration: BoxDecoration(
-                      color: AppTheme.magenta,
-                      borderRadius: BorderRadius.circular(14),
+                      color: AppTheme.accent,
+                      borderRadius: BorderRadius.circular(6),
                     ),
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.mic_rounded, color: Colors.white, size: 14),
+                        Icon(Icons.mic_rounded,
+                            color: AppTheme.console, size: 13),
                         SizedBox(width: 5),
                         Text(
-                          'Start',
+                          'START',
                           style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
+                            color: AppTheme.console,
+                            fontSize: 10.5,
+                            letterSpacing: 0.8,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
                       ],
@@ -581,21 +621,18 @@ class _FaceToFaceView extends StatelessWidget {
                 ),
               ] else ...[
                 const SizedBox(width: 14),
-                _MiniWaveform(
+                _StudioLevelMeter(
                   levelListenable: micLevelListenable,
                   active: state.status == ConversationStatus.listening,
-                  color: AppTheme.magenta,
                 ),
               ],
             ],
           ),
         ),
-
-        // ── User half (right-side up) ─────────────────────────────────────
         Expanded(
           child: _SplitHalf(
             langLabel: lang1,
-            accentColor: AppTheme.magenta,
+            accentColor: AppTheme.accent,
             primaryText: lastForMe?.translatedText,
             secondaryText: lastForMe?.originalText,
             placeholder: state.isSessionActive
@@ -629,7 +666,7 @@ class _SplitHalf extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      color: AppTheme.cream,
+      color: AppTheme.bg,
       padding: const EdgeInsets.fromLTRB(24, 14, 24, 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -637,20 +674,21 @@ class _SplitHalf extends StatelessWidget {
           Row(
             children: [
               Container(
-                width: 8,
-                height: 8,
+                width: 6,
+                height: 6,
                 decoration: BoxDecoration(
                   color: accentColor,
                   shape: BoxShape.circle,
                 ),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 7),
               Text(
-                langLabel,
+                langLabel.toUpperCase(),
                 style: const TextStyle(
-                  fontSize: 12,
+                  fontSize: 10.5,
+                  letterSpacing: 1.1,
                   fontWeight: FontWeight.w700,
-                  color: Color(0xFF777777),
+                  color: AppTheme.textSecondary,
                 ),
               ),
             ],
@@ -666,10 +704,10 @@ class _SplitHalf extends StatelessWidget {
                             primaryText!,
                             textAlign: TextAlign.center,
                             style: const TextStyle(
-                              fontSize: 26,
-                              fontWeight: FontWeight.w600,
-                              color: AppTheme.dark,
-                              height: 1.28,
+                              fontSize: 25,
+                              fontWeight: FontWeight.w500,
+                              color: AppTheme.textPrimary,
+                              height: 1.3,
                             ),
                           ),
                           if (secondaryText != null &&
@@ -679,9 +717,9 @@ class _SplitHalf extends StatelessWidget {
                               secondaryText!,
                               textAlign: TextAlign.center,
                               style: const TextStyle(
-                                fontSize: 14,
+                                fontSize: 13.5,
                                 fontStyle: FontStyle.italic,
-                                color: Color(0xFF888888),
+                                color: AppTheme.textMuted,
                               ),
                             ),
                           ],
@@ -692,8 +730,8 @@ class _SplitHalf extends StatelessWidget {
                       placeholder,
                       textAlign: TextAlign.center,
                       style: const TextStyle(
-                        fontSize: 18,
-                        color: Color(0xFFAAAAAA),
+                        fontSize: 16,
+                        color: AppTheme.textMuted,
                         fontStyle: FontStyle.italic,
                       ),
                     ),
@@ -705,7 +743,7 @@ class _SplitHalf extends StatelessWidget {
   }
 }
 
-// ── Language pills ─────────────────────────────────────────────────────────────
+// ── Language control strip ─────────────────────────────────────────────────────
 
 class _LanguagePills extends ConsumerWidget {
   const _LanguagePills({required this.state});
@@ -736,7 +774,6 @@ class _LanguagePills extends ConsumerWidget {
                   autoDetect: lang.code == 'auto',
                 );
           notifier.setLanguageConfig(newCfg);
-          // Also persist as myLanguage when the user updates the left pill
           if (isLeft && lang.code != 'auto') {
             ref
                 .read(preferencesServiceProvider)
@@ -789,13 +826,17 @@ class _LanguagePills extends ConsumerWidget {
         !cfg.autoDetect && cfg.lang1Code != 'auto' && cfg.lang2Code != 'auto';
 
     return Container(
-      color: AppTheme.dark,
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      decoration: const BoxDecoration(
+        color: AppTheme.console,
+        border: Border(bottom: BorderSide(color: AppTheme.border)),
+      ),
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          _Pill(
+          _ControlPill(
             label: '${_flagFor(lang1)}$lang1',
+            dotColor: AppTheme.accent,
             onTap: () => _pick(context, ref, isLeft: true),
           ),
           GestureDetector(
@@ -804,13 +845,14 @@ class _LanguagePills extends ConsumerWidget {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               child: Icon(
                 Icons.swap_horiz_rounded,
-                color: Colors.white.withValues(alpha: canSwap ? 0.9 : 0.35),
-                size: 20,
+                color: canSwap ? AppTheme.textSecondary : AppTheme.textMuted,
+                size: 19,
               ),
             ),
           ),
-          _Pill(
+          _ControlPill(
             label: lang2 == 'Auto' ? '🌐 Auto' : '${_flagFor(lang2)}$lang2',
+            dotColor: AppTheme.cyan,
             onTap: () => _pick(context, ref, isLeft: false),
           ),
         ],
@@ -819,35 +861,52 @@ class _LanguagePills extends ConsumerWidget {
   }
 }
 
-class _Pill extends StatelessWidget {
-  const _Pill({required this.label, required this.onTap});
+class _ControlPill extends StatelessWidget {
+  const _ControlPill({
+    required this.label,
+    required this.onTap,
+    this.dotColor,
+  });
   final String label;
   final VoidCallback onTap;
+  final Color? dotColor;
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
         decoration: BoxDecoration(
-          color: const Color(0xFF2C2C2E),
-          borderRadius: BorderRadius.circular(20),
+          color: AppTheme.surface,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: AppTheme.border),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (dotColor != null) ...[
+              Container(
+                width: 5,
+                height: 5,
+                margin: const EdgeInsets.only(right: 7),
+                decoration: BoxDecoration(
+                  color: dotColor,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ],
             Text(
               label,
               style: const TextStyle(
-                color: Colors.white,
+                color: AppTheme.textPrimary,
                 fontWeight: FontWeight.w600,
-                fontSize: 14,
+                fontSize: 13,
               ),
             ),
             const SizedBox(width: 4),
             const Icon(Icons.keyboard_arrow_down_rounded,
-                color: Colors.white54, size: 16),
+                color: AppTheme.textMuted, size: 15),
           ],
         ),
       ),
@@ -855,7 +914,7 @@ class _Pill extends StatelessWidget {
   }
 }
 
-// ── Language picker sheet ──────────────────────────────────────────────────────
+// ── Dark language picker sheet ─────────────────────────────────────────────────
 
 class _LanguagePickerSheet extends StatefulWidget {
   const _LanguagePickerSheet({
@@ -886,8 +945,9 @@ class _LanguagePickerSheetState extends State<_LanguagePickerSheet> {
 
     return Container(
       decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        border: Border(top: BorderSide(color: AppTheme.border)),
       ),
       padding:
           EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
@@ -895,29 +955,35 @@ class _LanguagePickerSheetState extends State<_LanguagePickerSheet> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            margin: const EdgeInsets.only(top: 12, bottom: 8),
-            width: 36,
-            height: 4,
+            margin: const EdgeInsets.only(top: 10, bottom: 8),
+            width: 34,
+            height: 3.5,
             decoration: BoxDecoration(
-                color: Colors.grey[300],
-                borderRadius: BorderRadius.circular(2)),
+              color: AppTheme.border,
+              borderRadius: BorderRadius.circular(2),
+            ),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-            child: Text(widget.title,
-                style:
-                    const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+            child: Text(
+              widget.title.toUpperCase(),
+              style: const TextStyle(
+                color: AppTheme.textSecondary,
+                fontSize: 11.5,
+                letterSpacing: 1.3,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: TextField(
               autofocus: true,
-              decoration: InputDecoration(
+              style: const TextStyle(color: AppTheme.textPrimary, fontSize: 14),
+              decoration: const InputDecoration(
                 hintText: 'Search language…',
-                prefixIcon: const Icon(Icons.search, size: 20),
-                contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                border:
-                    OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                prefixIcon: Icon(Icons.search_rounded, size: 19),
+                contentPadding: EdgeInsets.symmetric(vertical: 10),
                 isDense: true,
               ),
               onChanged: (v) => setState(() => _query = v),
@@ -935,14 +1001,20 @@ class _LanguagePickerSheetState extends State<_LanguagePickerSheet> {
                 final selected = lang.code == widget.selectedCode;
                 return ListTile(
                   leading:
-                      Text(lang.flag, style: const TextStyle(fontSize: 22)),
-                  title: Text(lang.name,
-                      style: TextStyle(
-                          fontWeight:
-                              selected ? FontWeight.w700 : FontWeight.w400)),
+                      Text(lang.flag, style: const TextStyle(fontSize: 20)),
+                  title: Text(
+                    lang.name,
+                    style: TextStyle(
+                      color:
+                          selected ? AppTheme.accent : AppTheme.textPrimary,
+                      fontWeight:
+                          selected ? FontWeight.w600 : FontWeight.w400,
+                      fontSize: 14,
+                    ),
+                  ),
                   trailing: selected
-                      ? const Icon(Icons.check_circle_rounded,
-                          color: AppTheme.magenta)
+                      ? const Icon(Icons.check_rounded,
+                          color: AppTheme.accent, size: 18)
                       : null,
                   onTap: () => widget.onSelect(lang),
                   dense: true,
@@ -950,14 +1022,14 @@ class _LanguagePickerSheetState extends State<_LanguagePickerSheet> {
               },
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
         ],
       ),
     );
   }
 }
 
-// ── Empty "Listen" state with reactive audio halo ──────────────────────────────
+// ── Ableton-inspired hardware Listen transport pad ─────────────────────────────
 
 class _ListenEmptyState extends StatelessWidget {
   const _ListenEmptyState({
@@ -965,13 +1037,11 @@ class _ListenEmptyState extends StatelessWidget {
     required this.isSessionActive,
     required this.micLevelListenable,
     required this.onStart,
-    this.darkSurface = false,
   });
   final ConversationStatus status;
   final bool isSessionActive;
   final ValueListenable<double> micLevelListenable;
   final VoidCallback onStart;
-  final bool darkSurface;
 
   @override
   Widget build(BuildContext context) {
@@ -984,66 +1054,74 @@ class _ListenEmptyState extends StatelessWidget {
           ValueListenableBuilder<double>(
             valueListenable: micLevelListenable,
             builder: (_, level, __) {
-              final reactiveScale = isListening ? 1.0 + (level * 0.22) : 1.0;
-              final haloSize = isSessionActive ? 148.0 + (level * 48.0) : 148.0;
+              final reactiveScale = isListening ? 1.0 + (level * 0.14) : 1.0;
+              final outerRing = isSessionActive ? 156.0 + (level * 48.0) : 152.0;
 
               return GestureDetector(
                 onTap: isSessionActive ? null : onStart,
                 child: SizedBox(
-                  width: 210,
-                  height: 210,
+                  width: 216,
+                  height: 216,
                   child: Stack(
                     alignment: Alignment.center,
                     children: [
-                      // Outer reactive glow ring
+                      // Outer reactive hardware bezel ring
                       AnimatedContainer(
-                        duration: const Duration(milliseconds: 90),
-                        width: haloSize,
-                        height: haloSize,
+                        duration: const Duration(milliseconds: 85),
+                        width: outerRing,
+                        height: outerRing,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: AppTheme.magenta.withValues(
-                            alpha: isSessionActive
-                                ? (0.14 + level * 0.22)
-                                : 0.10,
+                          color: isSessionActive
+                              ? AppTheme.accent
+                                  .withValues(alpha: 0.08 + level * 0.18)
+                              : Colors.transparent,
+                          border: Border.all(
+                            color: isSessionActive
+                                ? AppTheme.accent
+                                    .withValues(alpha: 0.35 + level * 0.45)
+                                : AppTheme.borderSubtle,
+                            width: 1,
                           ),
                         ),
                       ),
-                      // Primary circle CTA
+                      // Primary machined circular pad
                       AnimatedScale(
                         scale: reactiveScale,
-                        duration: const Duration(milliseconds: 80),
+                        duration: const Duration(milliseconds: 75),
                         child: Container(
-                          width: 132,
-                          height: 132,
+                          width: 126,
+                          height: 126,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            gradient: const LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [
-                                Color(0xFFFF2A9D),
-                                AppTheme.magenta,
-                                Color(0xFFB30060),
-                              ],
+                            color: isSessionActive
+                                ? AppTheme.accent
+                                : AppTheme.surface,
+                            border: Border.all(
+                              color: isSessionActive
+                                  ? AppTheme.accentBright
+                                  : AppTheme.border,
+                              width: 1.5,
                             ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: AppTheme.magenta.withValues(
-                                  alpha: isSessionActive ? 0.48 : 0.30,
-                                ),
-                                blurRadius: isSessionActive ? 28 : 20,
-                                spreadRadius: isSessionActive ? 4 : 1,
-                                offset: const Offset(0, 6),
-                              ),
-                            ],
+                            boxShadow: isSessionActive
+                                ? [
+                                    BoxShadow(
+                                      color: AppTheme.accent
+                                          .withValues(alpha: 0.32),
+                                      blurRadius: 28,
+                                      spreadRadius: 2,
+                                    ),
+                                  ]
+                                : [],
                           ),
                           child: Icon(
                             isSessionActive
                                 ? Icons.graphic_eq_rounded
                                 : Icons.mic_rounded,
-                            color: Colors.white,
-                            size: 56,
+                            color: isSessionActive
+                                ? AppTheme.console
+                                : AppTheme.accent,
+                            size: 46,
                           ),
                         ),
                       ),
@@ -1054,23 +1132,24 @@ class _ListenEmptyState extends StatelessWidget {
             },
           ),
           if (!isSessionActive) ...[
-            const SizedBox(height: 12),
-            Text(
-              'Tap to listen',
+            const SizedBox(height: 14),
+            const Text(
+              'TAP TO LISTEN',
               style: TextStyle(
-                fontSize: 22,
+                fontSize: 13.5,
+                letterSpacing: 1.8,
                 fontWeight: FontWeight.w700,
-                color: darkSurface ? Colors.white : AppTheme.dark,
+                color: AppTheme.textPrimary,
               ),
             ),
             const SizedBox(height: 6),
-            Text(
-              'Real-time voice translation',
+            const Text(
+              '16 KHZ · REALTIME VOICE ENGINE',
               style: TextStyle(
-                fontSize: 14,
-                color: darkSurface
-                    ? Colors.white.withValues(alpha: 0.55)
-                    : const Color(0xFF888888),
+                fontSize: 10.5,
+                letterSpacing: 1.1,
+                fontWeight: FontWeight.w500,
+                color: AppTheme.textMuted,
               ),
             ),
           ],
@@ -1080,41 +1159,45 @@ class _ListenEmptyState extends StatelessWidget {
   }
 }
 
-// ── Compact 5-bar reactive waveform ────────────────────────────────────────────
+// ── Ableton channel-strip segmented LED audio meter ────────────────────────────
 
-class _MiniWaveform extends StatelessWidget {
-  const _MiniWaveform({
+class _StudioLevelMeter extends StatelessWidget {
+  const _StudioLevelMeter({
     required this.levelListenable,
     required this.active,
-    this.color = AppTheme.magenta,
   });
 
   final ValueListenable<double> levelListenable;
   final bool active;
-  final Color color;
 
-  static const _barWeights = [0.45, 0.80, 1.0, 0.72, 0.50];
+  static const _segmentCount = 9;
+
+  Color _segmentColor(int index) {
+    if (index < 5) return AppTheme.meterGreen;
+    if (index < 7) return AppTheme.meterAmber;
+    return AppTheme.accent;
+  }
 
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<double>(
       valueListenable: levelListenable,
       builder: (_, level, __) {
+        final lit = active
+            ? ((level * _segmentCount).ceil().clamp(level > 0.02 ? 1 : 0, _segmentCount))
+            : 0;
         return Row(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: List.generate(_barWeights.length, (i) {
-            final base = active ? 4.0 : 3.0;
-            final dynamicH =
-                active ? (math.max(0.08, level) * 18.0 * _barWeights[i]) : 0.0;
+          children: List.generate(_segmentCount, (i) {
+            final isOn = i < lit;
             return AnimatedContainer(
-              duration: const Duration(milliseconds: 70),
-              margin: const EdgeInsets.symmetric(horizontal: 1.5),
+              duration: const Duration(milliseconds: 60),
+              margin: const EdgeInsets.symmetric(horizontal: 1.2),
               width: 3,
-              height: (base + dynamicH).clamp(3.0, 22.0),
+              height: 12,
               decoration: BoxDecoration(
-                color: active ? color : color.withValues(alpha: 0.35),
-                borderRadius: BorderRadius.circular(2),
+                color: isOn ? _segmentColor(i) : AppTheme.surfaceRaised,
+                borderRadius: BorderRadius.circular(1),
               ),
             );
           }),
@@ -1152,7 +1235,7 @@ class _MessageList extends StatelessWidget {
       builder: (_, replayingId, __) {
         return ListView(
           controller: scrollController,
-          padding: const EdgeInsets.only(top: 12, bottom: 16),
+          padding: const EdgeInsets.only(top: 10, bottom: 16),
           children: [
             ...messages.map((msg) => TranslationBubble(
                   message: msg,
@@ -1163,13 +1246,13 @@ class _MessageList extends StatelessWidget {
             if (partialTranscript.isNotEmpty)
               Padding(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
                 child: Text(
                   partialTranscript,
-                  style: TextStyle(
-                    fontSize: 14,
+                  style: const TextStyle(
+                    fontSize: 13.5,
                     fontStyle: FontStyle.italic,
-                    color: Colors.black.withValues(alpha: 0.4),
+                    color: AppTheme.textMuted,
                   ),
                 ),
               )
@@ -1182,7 +1265,7 @@ class _MessageList extends StatelessWidget {
   }
 }
 
-// ── Status + control bar ───────────────────────────────────────────────────────
+// ── Bottom transport status strip ──────────────────────────────────────────────
 
 class _StatusBar extends StatelessWidget {
   const _StatusBar({
@@ -1193,7 +1276,6 @@ class _StatusBar extends StatelessWidget {
     required this.onToggleMute,
     required this.onToggleTest,
     required this.showTestInput,
-    this.darkSurface = false,
   });
 
   final ConversationStatus status;
@@ -1203,16 +1285,15 @@ class _StatusBar extends StatelessWidget {
   final VoidCallback onToggleMute;
   final VoidCallback? onToggleTest;
   final bool showTestInput;
-  final bool darkSurface;
 
   String _statusLabel(bool isMuted) {
-    if (isMuted) return 'Mic muted';
+    if (isMuted) return 'MIC MUTED';
     return switch (status) {
-      ConversationStatus.listening => 'Listening…',
-      ConversationStatus.translating => 'Translating…',
-      ConversationStatus.speaking => 'Speaking…',
-      ConversationStatus.error => 'Error',
-      _ => 'Starting…',
+      ConversationStatus.listening => 'LISTENING',
+      ConversationStatus.translating => 'TRANSLATING',
+      ConversationStatus.speaking => 'SPEAKING',
+      ConversationStatus.error => 'ERROR',
+      _ => 'STARTING',
     };
   }
 
@@ -1224,9 +1305,20 @@ class _StatusBar extends StatelessWidget {
       valueListenable: isMutedListenable,
       builder: (context, isMuted, _) {
         final isListening = !isMuted && status == ConversationStatus.listening;
+        final labelColor = isMuted
+            ? AppTheme.textMuted
+            : status == ConversationStatus.error
+                ? AppTheme.errorColor
+                : status == ConversationStatus.speaking
+                    ? AppTheme.cyan
+                    : AppTheme.accent;
+
         return Container(
-          color: darkSurface ? const Color(0xFF0D0D0F) : AppTheme.cream,
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+          decoration: const BoxDecoration(
+            color: AppTheme.console,
+            border: Border(top: BorderSide(color: AppTheme.borderSubtle)),
+          ),
+          padding: const EdgeInsets.fromLTRB(16, 9, 16, 9),
           child: Row(
             children: [
               if (onToggleTest != null)
@@ -1236,35 +1328,30 @@ class _StatusBar extends StatelessWidget {
                     showTestInput
                         ? Icons.keyboard_hide_outlined
                         : Icons.keyboard_outlined,
-                    size: 20,
+                    size: 19,
                     color: showTestInput
-                        ? AppTheme.magenta
-                        : const Color(0xFFAAAAAA),
+                        ? AppTheme.accent
+                        : AppTheme.textMuted,
                   ),
                 )
               else
-                const SizedBox(width: 36),
+                const SizedBox(width: 34),
               Expanded(
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    if (isListening) ...[
-                      _MiniWaveform(
-                        levelListenable: micLevelListenable,
-                        active: true,
-                      ),
-                      const SizedBox(width: 10),
-                    ],
+                    _StudioLevelMeter(
+                      levelListenable: micLevelListenable,
+                      active: isListening,
+                    ),
+                    const SizedBox(width: 12),
                     Text(
                       _statusLabel(isMuted),
                       style: TextStyle(
-                        color: isMuted
-                            ? const Color(0xFF888888)
-                            : status == ConversationStatus.error
-                                ? AppTheme.errorColor
-                                : AppTheme.magenta,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 16,
+                        color: labelColor,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 11.5,
+                        letterSpacing: 1.4,
                       ),
                     ),
                   ],
@@ -1275,29 +1362,24 @@ class _StatusBar extends StatelessWidget {
                 child: GestureDetector(
                   onTap: onToggleMute,
                   child: Container(
-                    width: 36,
-                    height: 36,
+                    width: 34,
+                    height: 34,
                     decoration: BoxDecoration(
                       color: isMuted
                           ? AppTheme.redEnd.withValues(alpha: 0.16)
-                          : (darkSurface
-                              ? const Color(0xFF222226)
-                              : Colors.white),
-                      shape: BoxShape.circle,
+                          : AppTheme.surface,
+                      borderRadius: BorderRadius.circular(8),
                       border: Border.all(
                         color: isMuted
-                            ? AppTheme.redEnd.withValues(alpha: 0.45)
-                            : (darkSurface
-                                ? Colors.white.withValues(alpha: 0.12)
-                                : const Color(0xFFE0DAD0)),
+                            ? AppTheme.redEnd.withValues(alpha: 0.5)
+                            : AppTheme.border,
                       ),
                     ),
                     child: Icon(
                       isMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
-                      size: 18,
-                      color: isMuted
-                          ? AppTheme.redEnd
-                          : (darkSurface ? Colors.white : AppTheme.dark),
+                      size: 17,
+                      color:
+                          isMuted ? AppTheme.redEnd : AppTheme.textPrimary,
                     ),
                   ),
                 ),
@@ -1310,7 +1392,7 @@ class _StatusBar extends StatelessWidget {
   }
 }
 
-// ── Test input bar ─────────────────────────────────────────────────────────────
+// ── Test input bar (debug only) ────────────────────────────────────────────────
 
 class _TestInputBar extends StatelessWidget {
   const _TestInputBar({
@@ -1325,11 +1407,9 @@ class _TestInputBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: BoxDecoration(
-        color: AppTheme.magenta.withValues(alpha: 0.08),
-        border: Border(
-          top: BorderSide(color: AppTheme.magenta.withValues(alpha: 0.3)),
-        ),
+      decoration: const BoxDecoration(
+        color: AppTheme.surface,
+        border: Border(top: BorderSide(color: AppTheme.border)),
       ),
       padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
       child: Row(
@@ -1337,16 +1417,16 @@ class _TestInputBar extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
             decoration: BoxDecoration(
-              color: AppTheme.magenta.withValues(alpha: 0.15),
+              color: AppTheme.accent.withValues(alpha: 0.15),
               borderRadius: BorderRadius.circular(4),
               border:
-                  Border.all(color: AppTheme.magenta.withValues(alpha: 0.4)),
+                  Border.all(color: AppTheme.accent.withValues(alpha: 0.45)),
             ),
             child: const Text('TEST',
                 style: TextStyle(
-                    color: AppTheme.magenta,
+                    color: AppTheme.accent,
                     fontWeight: FontWeight.bold,
-                    fontSize: 10,
+                    fontSize: 9.5,
                     letterSpacing: 0.8)),
           ),
           const SizedBox(width: 10),
@@ -1354,25 +1434,22 @@ class _TestInputBar extends StatelessWidget {
             child: TextField(
               controller: controller,
               enabled: isActive,
+              style:
+                  const TextStyle(fontSize: 13, color: AppTheme.textPrimary),
               decoration: const InputDecoration(
                 hintText: 'Type text to translate…',
                 isDense: true,
                 contentPadding:
                     EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                border: OutlineInputBorder(
-                    borderRadius: BorderRadius.all(Radius.circular(20))),
-                enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.all(Radius.circular(20))),
               ),
-              style: const TextStyle(fontSize: 13),
               textInputAction: TextInputAction.send,
               onSubmitted: (_) => onSubmit(),
             ),
           ),
           IconButton(
             icon: const Icon(Icons.send_rounded),
-            iconSize: 20,
-            color: AppTheme.magenta,
+            iconSize: 19,
+            color: AppTheme.accent,
             onPressed: isActive ? onSubmit : null,
           ),
         ],
@@ -1392,10 +1469,13 @@ class _ErrorBanner extends StatelessWidget {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      color: AppTheme.errorColor.withValues(alpha: 0.1),
+      decoration: BoxDecoration(
+        color: AppTheme.errorColor.withValues(alpha: 0.12),
+        border: const Border(bottom: BorderSide(color: AppTheme.borderSubtle)),
+      ),
       child: Text(
         message,
-        style: const TextStyle(color: AppTheme.errorColor, fontSize: 13),
+        style: const TextStyle(color: AppTheme.errorColor, fontSize: 12.5),
       ),
     );
   }
@@ -1409,22 +1489,25 @@ class _ReconnectBanner extends StatelessWidget {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      color: AppTheme.magenta.withValues(alpha: 0.12),
+      decoration: BoxDecoration(
+        color: AppTheme.meterAmber.withValues(alpha: 0.10),
+        border: const Border(bottom: BorderSide(color: AppTheme.borderSubtle)),
+      ),
       child: const Row(
         children: [
           SizedBox(
-            width: 14,
-            height: 14,
+            width: 13,
+            height: 13,
             child: CircularProgressIndicator(
               strokeWidth: 2,
-              color: AppTheme.magenta,
+              color: AppTheme.meterAmber,
             ),
           ),
           SizedBox(width: 10),
           Expanded(
             child: Text(
-              'Reconnecting to the translation server…',
-              style: TextStyle(color: AppTheme.magenta, fontSize: 13),
+              'Reconnecting to realtime engine…',
+              style: TextStyle(color: AppTheme.meterAmber, fontSize: 12.5),
             ),
           ),
         ],
@@ -1433,7 +1516,7 @@ class _ReconnectBanner extends StatelessWidget {
   }
 }
 
-// ── Bottom navigation bar ──────────────────────────────────────────────────────
+// ── Bottom navigation console ──────────────────────────────────────────────────
 
 class _BabelfishBottomNav extends StatelessWidget {
   const _BabelfishBottomNav({
@@ -1446,10 +1529,13 @@ class _BabelfishBottomNav extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: AppTheme.dark,
+      decoration: const BoxDecoration(
+        color: AppTheme.console,
+        border: Border(top: BorderSide(color: AppTheme.border)),
+      ),
       child: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
+          padding: const EdgeInsets.symmetric(vertical: 7),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
@@ -1499,33 +1585,38 @@ class _NavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = selected ? Colors.white : Colors.white.withValues(alpha: 0.4);
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (selected)
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(20),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+              decoration: BoxDecoration(
+                color: selected ? AppTheme.surface : Colors.transparent,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: selected ? AppTheme.border : Colors.transparent,
                 ),
-                child: Icon(icon, color: Colors.white, size: 22),
-              )
-            else
-              Icon(icon, color: color, size: 22),
-            const SizedBox(height: 4),
+              ),
+              child: Icon(
+                icon,
+                color: selected ? AppTheme.accent : AppTheme.textMuted,
+                size: 20,
+              ),
+            ),
+            const SizedBox(height: 3),
             Text(
               label,
               style: TextStyle(
-                color: color,
-                fontSize: 11,
+                color:
+                    selected ? AppTheme.textPrimary : AppTheme.textMuted,
+                fontSize: 10.5,
+                letterSpacing: 0.3,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
               ),
             ),
@@ -1543,9 +1634,9 @@ class _SubtitlesTab extends StatelessWidget {
     required this.state,
     required this.scrollController,
     required this.fontSize,
-    required this.theatreMode,
+    required this.blackoutMode,
     required this.onFontSizeDelta,
-    required this.onToggleTheatreMode,
+    required this.onToggleBlackoutMode,
     required this.onStart,
     required this.subtitleLanguageListenable,
     required this.onSelectSubtitleLanguage,
@@ -1557,9 +1648,9 @@ class _SubtitlesTab extends StatelessWidget {
   final ConversationState state;
   final ScrollController scrollController;
   final double fontSize;
-  final bool theatreMode;
+  final bool blackoutMode;
   final ValueChanged<double> onFontSizeDelta;
-  final VoidCallback onToggleTheatreMode;
+  final VoidCallback onToggleBlackoutMode;
   final VoidCallback onStart;
   final ValueListenable<SupportedLanguage> subtitleLanguageListenable;
   final ValueChanged<SupportedLanguage> onSelectSubtitleLanguage;
@@ -1586,66 +1677,72 @@ class _SubtitlesTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final primaryTextColor =
-        theatreMode ? Colors.white : const Color(0xFF1A1A1A);
-    final secondaryTextColor = theatreMode
-        ? Colors.white.withValues(alpha: 0.55)
-        : const Color(0xFF888888);
-
     return Column(
       children: [
         // ── Subtitles control strip ────────────────────────────────────────
         Container(
-          color: AppTheme.dark,
-          padding: const EdgeInsets.fromLTRB(16, 0, 12, 12),
+          decoration: const BoxDecoration(
+            color: AppTheme.console,
+            border: Border(bottom: BorderSide(color: AppTheme.border)),
+          ),
+          padding: const EdgeInsets.fromLTRB(16, 2, 12, 12),
           child: Row(
             children: [
               const Text(
-                'Any language →',
-                style: TextStyle(color: Colors.white60, fontSize: 13),
+                'ANY →',
+                style: TextStyle(
+                  color: AppTheme.textMuted,
+                  fontSize: 10.5,
+                  letterSpacing: 1.0,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               const SizedBox(width: 8),
               ValueListenableBuilder<SupportedLanguage>(
                 valueListenable: subtitleLanguageListenable,
-                builder: (_, subLang, __) => _Pill(
+                builder: (_, subLang, __) => _ControlPill(
                   label: '${subLang.flag} ${subLang.name}',
+                  dotColor: AppTheme.accent,
                   onTap: () => _pickTargetLanguage(context, subLang.code),
                 ),
               ),
               const Spacer(),
-              _HeaderIconBtn(
+              _HeaderControlBtn(
                 label: 'A-',
                 tooltip: 'Smaller text',
                 onTap: () => onFontSizeDelta(-3),
               ),
               const SizedBox(width: 4),
-              _HeaderIconBtn(
+              _HeaderControlBtn(
                 label: 'A+',
                 tooltip: 'Larger text',
                 onTap: () => onFontSizeDelta(3),
               ),
               const SizedBox(width: 6),
               Tooltip(
-                message:
-                    theatreMode ? 'Light mode' : 'Theatre dark mode',
+                message: blackoutMode ? 'Studio dark' : 'OLED pure black',
                 child: GestureDetector(
-                  onTap: onToggleTheatreMode,
+                  onTap: onToggleBlackoutMode,
                   child: Container(
-                    width: 34,
-                    height: 34,
+                    width: 32,
+                    height: 32,
                     decoration: BoxDecoration(
-                      color: theatreMode
-                          ? AppTheme.magenta
-                          : const Color(0xFF2C2C2E),
-                      borderRadius: BorderRadius.circular(10),
+                      color: blackoutMode
+                          ? AppTheme.accent
+                          : AppTheme.surface,
+                      borderRadius: BorderRadius.circular(7),
+                      border: Border.all(
+                        color: blackoutMode
+                            ? AppTheme.accent
+                            : AppTheme.border,
+                      ),
                     ),
                     child: Icon(
-                      theatreMode
-                          ? Icons.light_mode_rounded
-                          : Icons.dark_mode_rounded,
-                      size: 17,
-                      color: Colors.white,
+                      Icons.contrast_rounded,
+                      size: 16,
+                      color: blackoutMode
+                          ? AppTheme.console
+                          : AppTheme.textSecondary,
                     ),
                   ),
                 ),
@@ -1653,13 +1750,11 @@ class _SubtitlesTab extends StatelessWidget {
             ],
           ),
         ),
-
         if (state.status == ConversationStatus.error &&
             state.errorMessage != null)
           _ErrorBanner(message: state.errorMessage!),
         if (state.isSessionActive && !state.isConnected)
           const _ReconnectBanner(),
-
         Expanded(
           child: state.messages.isEmpty && state.partialTranscript.isEmpty
               ? _ListenEmptyState(
@@ -1667,14 +1762,13 @@ class _SubtitlesTab extends StatelessWidget {
                   isSessionActive: state.isSessionActive,
                   micLevelListenable: micLevelListenable,
                   onStart: onStart,
-                  darkSurface: theatreMode,
                 )
               : ListView(
                   controller: scrollController,
-                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+                  padding: const EdgeInsets.fromLTRB(22, 22, 22, 24),
                   children: [
                     ...state.messages.map((msg) => Padding(
-                          padding: const EdgeInsets.only(bottom: 26),
+                          padding: const EdgeInsets.only(bottom: 24),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -1684,10 +1778,12 @@ class _SubtitlesTab extends StatelessWidget {
                                       .contains('detected') &&
                                   msg.fromLanguage != 'auto-detect') ...[
                                 Text(
-                                  'From ${msg.fromLanguage}',
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: secondaryTextColor,
-                                    letterSpacing: 0.3,
+                                  'FROM ${msg.fromLanguage.toUpperCase()}',
+                                  style: const TextStyle(
+                                    color: AppTheme.accent,
+                                    fontSize: 10,
+                                    letterSpacing: 1.0,
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
                                 const SizedBox(height: 4),
@@ -1696,23 +1792,22 @@ class _SubtitlesTab extends StatelessWidget {
                                 Text(
                                   msg.originalText,
                                   style: TextStyle(
-                                    fontSize: (fontSize * 0.5).clamp(13.0, 18.0),
-                                    color: secondaryTextColor,
+                                    fontSize:
+                                        (fontSize * 0.48).clamp(12.5, 17.0),
+                                    color: AppTheme.textMuted,
                                     fontStyle: FontStyle.italic,
                                     height: 1.4,
                                   ),
                                 ),
-                                const SizedBox(height: 4),
+                                const SizedBox(height: 5),
                               ],
                               Text(
                                 msg.translatedText,
                                 style: TextStyle(
                                   fontSize: fontSize,
-                                  fontWeight: theatreMode
-                                      ? FontWeight.w400
-                                      : FontWeight.w300,
-                                  height: 1.3,
-                                  color: primaryTextColor,
+                                  fontWeight: FontWeight.w400,
+                                  height: 1.32,
+                                  color: AppTheme.textPrimary,
                                 ),
                               ),
                             ],
@@ -1724,17 +1819,16 @@ class _SubtitlesTab extends StatelessWidget {
                         style: TextStyle(
                           fontSize: (fontSize - 2).clamp(18.0, 40.0),
                           fontWeight: FontWeight.w300,
-                          height: 1.3,
-                          color: primaryTextColor.withValues(alpha: 0.4),
+                          height: 1.32,
+                          color: AppTheme.textSecondary.withValues(alpha: 0.65),
                           fontStyle: FontStyle.italic,
                         ),
                       )
                           .animate(onPlay: (c) => c.repeat(reverse: true))
-                          .fade(begin: 0.4, end: 1.0, duration: 700.ms),
+                          .fade(begin: 0.4, end: 1.0, duration: 650.ms),
                   ],
                 ),
         ),
-
         _StatusBar(
           status: state.status,
           isSessionActive: state.isSessionActive,
@@ -1743,15 +1837,14 @@ class _SubtitlesTab extends StatelessWidget {
           onToggleMute: onToggleMute,
           onToggleTest: null,
           showTestInput: false,
-          darkSurface: theatreMode,
         ),
       ],
     );
   }
 }
 
-class _HeaderIconBtn extends StatelessWidget {
-  const _HeaderIconBtn({
+class _HeaderControlBtn extends StatelessWidget {
+  const _HeaderControlBtn({
     required this.label,
     required this.tooltip,
     required this.onTap,
@@ -1768,19 +1861,20 @@ class _HeaderIconBtn extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         child: Container(
-          height: 34,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
+          height: 32,
+          padding: const EdgeInsets.symmetric(horizontal: 9),
           decoration: BoxDecoration(
-            color: const Color(0xFF2C2C2E),
-            borderRadius: BorderRadius.circular(10),
+            color: AppTheme.surface,
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(color: AppTheme.border),
           ),
           alignment: Alignment.center,
           child: Text(
             label,
             style: const TextStyle(
-              color: Colors.white,
+              color: AppTheme.textPrimary,
               fontWeight: FontWeight.w700,
-              fontSize: 12,
+              fontSize: 11.5,
             ),
           ),
         ),
@@ -1805,13 +1899,14 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: AppTheme.cream,
+      backgroundColor: AppTheme.bg,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        side: BorderSide(color: AppTheme.border),
       ),
       builder: (ctx) {
         return DraggableScrollableSheet(
-          initialChildSize: 0.72,
+          initialChildSize: 0.74,
           minChildSize: 0.4,
           maxChildSize: 0.92,
           expand: false,
@@ -1819,15 +1914,15 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
             children: [
               Container(
                 margin: const EdgeInsets.only(top: 10, bottom: 8),
-                width: 36,
-                height: 4,
+                width: 34,
+                height: 3.5,
                 decoration: BoxDecoration(
-                  color: Colors.grey[400],
+                  color: AppTheme.border,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 8, 8),
+                padding: const EdgeInsets.fromLTRB(16, 4, 8, 10),
                 child: Row(
                   children: [
                     Expanded(
@@ -1837,17 +1932,19 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
                           Text(
                             session.title,
                             style: const TextStyle(
-                              fontSize: 17,
+                              fontSize: 15,
                               fontWeight: FontWeight.w700,
-                              color: AppTheme.dark,
+                              color: AppTheme.textPrimary,
                             ),
                           ),
+                          const SizedBox(height: 2),
                           Text(
                             DateFormat('MMM d, y · h:mm a')
                                 .format(session.startedAt),
                             style: const TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFF888888),
+                              fontSize: 11.5,
+                              color: AppTheme.textMuted,
+                              fontFeatures: [FontFeature.tabularFigures()],
                             ),
                           ),
                         ],
@@ -1855,7 +1952,8 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
                     ),
                     IconButton(
                       tooltip: 'Copy transcript',
-                      icon: const Icon(Icons.copy_rounded, size: 20),
+                      icon: const Icon(Icons.copy_rounded,
+                          size: 19, color: AppTheme.textSecondary),
                       onPressed: () {
                         final text = session.messages.map((m) {
                           final orig = m.originalText.isNotEmpty
@@ -1886,7 +1984,7 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
                   ],
                 ),
               ),
-              const Divider(height: 1),
+              const Divider(height: 1, color: AppTheme.border),
               Expanded(
                 child: ListView.builder(
                   controller: scrollCtrl,
@@ -1915,11 +2013,13 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
+            child: const Text('Cancel',
+                style: TextStyle(color: AppTheme.textSecondary)),
           ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Clear', style: TextStyle(color: AppTheme.redEnd)),
+            child: const Text('Clear',
+                style: TextStyle(color: AppTheme.redEnd)),
           ),
         ],
       ),
@@ -1945,29 +2045,29 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
     if (sessions.isEmpty) {
       return const _PlaceholderTab(
         icon: Icons.history_rounded,
-        label: 'Saved conversations will appear here',
+        label: 'No saved sessions yet',
       );
     }
 
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 12, 6),
+        Container(
+          decoration: const BoxDecoration(
+            color: AppTheme.console,
+            border: Border(bottom: BorderSide(color: AppTheme.border)),
+          ),
+          padding: const EdgeInsets.fromLTRB(16, 4, 10, 12),
           child: Row(
             children: [
               Expanded(
                 child: TextField(
-                  decoration: InputDecoration(
-                    hintText: 'Search transcripts…',
-                    prefixIcon: const Icon(Icons.search, size: 20),
-                    fillColor: Colors.white,
-                    filled: true,
+                  style: const TextStyle(
+                      color: AppTheme.textPrimary, fontSize: 13.5),
+                  decoration: const InputDecoration(
+                    hintText: 'Filter sessions…',
+                    prefixIcon: Icon(Icons.search_rounded, size: 19),
                     isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide.none,
-                    ),
+                    contentPadding: EdgeInsets.symmetric(vertical: 9),
                   ),
                   onChanged: (v) => setState(() => _query = v),
                 ),
@@ -1976,8 +2076,13 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
               TextButton(
                 onPressed: _confirmClearAll,
                 child: const Text(
-                  'Clear',
-                  style: TextStyle(color: AppTheme.redEnd, fontSize: 13),
+                  'CLEAR',
+                  style: TextStyle(
+                    color: AppTheme.redEnd,
+                    fontSize: 11,
+                    letterSpacing: 1.0,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ],
@@ -1987,10 +2092,10 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
           child: filtered.isEmpty
               ? const _PlaceholderTab(
                   icon: Icons.search_off_rounded,
-                  label: 'No matching conversations',
+                  label: 'No matching sessions',
                 )
               : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 20),
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 20),
                   itemCount: filtered.length,
                   itemBuilder: (_, i) {
                     final s = filtered[i];
@@ -1998,93 +2103,118 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
                         ? s.messages.first.translatedText
                         : '';
                     final count = s.messages.length;
+                    final isSub = s.mode == AppMode.subtitles;
+                    final stripColor = isSub ? AppTheme.cyan : AppTheme.accent;
+
                     return GestureDetector(
                       onTap: () => _openSession(s),
-                      child: Container(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.05),
-                              blurRadius: 8,
-                              offset: const Offset(0, 2),
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: AppTheme.surface,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: AppTheme.border),
                             ),
-                          ],
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    s.title,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 15,
-                                      color: AppTheme.dark,
+                            child: IntrinsicHeight(
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Container(width: 3, color: stripColor),
+                                  Expanded(
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(13),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  s.title,
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.w600,
+                                                    fontSize: 14,
+                                                    color: AppTheme.textPrimary,
+                                                  ),
+                                                ),
+                                              ),
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 7,
+                                                        vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: stripColor
+                                                      .withValues(alpha: 0.14),
+                                                  borderRadius:
+                                                      BorderRadius.circular(4),
+                                                ),
+                                                child: Text(
+                                                  isSub
+                                                      ? 'SUBTITLES'
+                                                      : 'TRANSLATE',
+                                                  style: TextStyle(
+                                                    fontSize: 9.5,
+                                                    letterSpacing: 0.7,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: stripColor,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          if (preview.isNotEmpty) ...[
+                                            const SizedBox(height: 6),
+                                            Text(
+                                              preview,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 13,
+                                                color: AppTheme.textSecondary,
+                                                height: 1.35,
+                                              ),
+                                            ),
+                                          ],
+                                          const SizedBox(height: 8),
+                                          Row(
+                                            children: [
+                                              Text(
+                                                DateFormat('MMM d · h:mm a')
+                                                    .format(s.startedAt),
+                                                style: const TextStyle(
+                                                  fontSize: 11,
+                                                  color: AppTheme.textMuted,
+                                                  fontFeatures: [
+                                                    FontFeature.tabularFigures()
+                                                  ],
+                                                ),
+                                              ),
+                                              const Spacer(),
+                                              Text(
+                                                '$count clip${count == 1 ? '' : 's'}',
+                                                style: const TextStyle(
+                                                  fontSize: 11,
+                                                  color: AppTheme.textMuted,
+                                                  fontFeatures: [
+                                                    FontFeature.tabularFigures()
+                                                  ],
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: AppTheme.magenta
-                                        .withValues(alpha: 0.12),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Text(
-                                    s.mode == AppMode.subtitles
-                                        ? 'Subtitles'
-                                        : 'Translate',
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppTheme.magenta,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (preview.isNotEmpty) ...[
-                              const SizedBox(height: 6),
-                              Text(
-                                preview,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  color: Color(0xFF444444),
-                                  height: 1.35,
-                                ),
+                                ],
                               ),
-                            ],
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                Text(
-                                  DateFormat('MMM d · h:mm a')
-                                      .format(s.startedAt),
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: Color(0xFF888888),
-                                  ),
-                                ),
-                                const Spacer(),
-                                Text(
-                                  '$count phrase${count == 1 ? '' : 's'}',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: Color(0xFF888888),
-                                  ),
-                                ),
-                              ],
                             ),
-                          ],
+                          ),
                         ),
                       ),
                     );
@@ -2207,25 +2337,30 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // ── Header banner ─────────────────────────────────────────────────
+        // ── Header console ────────────────────────────────────────────────
         Container(
           width: double.infinity,
-          color: AppTheme.dark,
-          padding: const EdgeInsets.only(bottom: 14),
+          decoration: const BoxDecoration(
+            color: AppTheme.console,
+            border: Border(bottom: BorderSide(color: AppTheme.border)),
+          ),
+          padding: const EdgeInsets.only(bottom: 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16),
                 child: Text(
-                  'Tap any phrase to translate and speak it aloud.',
+                  'TAP A PHRASE TO TRANSLATE & SPEAK',
                   style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.65),
-                    fontSize: 13,
+                    color: AppTheme.textMuted,
+                    fontSize: 10,
+                    letterSpacing: 1.2,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               NotificationListener<ScrollMetricsNotification>(
                 onNotification: (_) {
                   _updateFades();
@@ -2249,36 +2384,41 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                               onTap: () =>
                                   setState(() => _selectedCategory = i),
                               child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 180),
+                                duration: const Duration(milliseconds: 160),
                                 padding: const EdgeInsets.symmetric(
-                                    horizontal: 14, vertical: 8),
+                                    horizontal: 13, vertical: 7),
                                 decoration: BoxDecoration(
                                   color: selected
-                                      ? AppTheme.magenta
-                                      : const Color(0xFF2C2C2E),
-                                  borderRadius: BorderRadius.circular(20),
+                                      ? AppTheme.accent
+                                      : AppTheme.surface,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: selected
+                                        ? AppTheme.accent
+                                        : AppTheme.border,
+                                  ),
                                 ),
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Icon(
                                       cat.icon,
-                                      size: 15,
+                                      size: 14,
                                       color: selected
-                                          ? Colors.white
-                                          : Colors.white70,
+                                          ? AppTheme.console
+                                          : AppTheme.textSecondary,
                                     ),
                                     const SizedBox(width: 6),
                                     Text(
                                       cat.name,
                                       style: TextStyle(
                                         color: selected
-                                            ? Colors.white
-                                            : Colors.white70,
+                                            ? AppTheme.console
+                                            : AppTheme.textPrimary,
                                         fontWeight: selected
                                             ? FontWeight.w700
                                             : FontWeight.w500,
-                                        fontSize: 13,
+                                        fontSize: 12.5,
                                       ),
                                     ),
                                   ],
@@ -2305,8 +2445,8 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                 begin: Alignment.centerLeft,
                                 end: Alignment.centerRight,
                                 colors: [
-                                  AppTheme.dark,
-                                  AppTheme.dark.withValues(alpha: 0.0),
+                                  AppTheme.console,
+                                  AppTheme.console.withValues(alpha: 0.0),
                                 ],
                               ),
                             ),
@@ -2330,8 +2470,8 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                 begin: Alignment.centerRight,
                                 end: Alignment.centerLeft,
                                 colors: [
-                                  AppTheme.dark,
-                                  AppTheme.dark.withValues(alpha: 0.0),
+                                  AppTheme.console,
+                                  AppTheme.console.withValues(alpha: 0.0),
                                 ],
                               ),
                             ),
@@ -2346,57 +2486,74 @@ class _DiscoverTabState extends State<_DiscoverTab> {
           ),
         ),
 
-        // ── Phrase list ───────────────────────────────────────────────────
+        // ── Phrase clips list ─────────────────────────────────────────────
         Expanded(
           child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 20),
             itemCount: category.phrases.length,
             itemBuilder: (_, i) {
               final phrase = category.phrases[i];
               return GestureDetector(
                 onTap: () => widget.onSpeakPhrase(phrase),
-                child: Container(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.05),
-                        blurRadius: 8,
-                        offset: const Offset(0, 2),
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: AppTheme.surface,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppTheme.border),
                       ),
-                    ],
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          phrase,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w500,
-                            color: AppTheme.dark,
-                            height: 1.35,
-                          ),
+                      child: IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Container(
+                              width: 3,
+                              color: AppTheme.accent.withValues(alpha: 0.7),
+                            ),
+                            Expanded(
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(14, 13, 12, 13),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        phrase,
+                                        style: const TextStyle(
+                                          fontSize: 14.5,
+                                          fontWeight: FontWeight.w500,
+                                          color: AppTheme.textPrimary,
+                                          height: 1.35,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Container(
+                                      width: 32,
+                                      height: 32,
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.surfaceRaised,
+                                        borderRadius: BorderRadius.circular(7),
+                                        border:
+                                            Border.all(color: AppTheme.border),
+                                      ),
+                                      child: const Icon(
+                                        Icons.play_arrow_rounded,
+                                        size: 18,
+                                        color: AppTheme.accent,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: AppTheme.magenta.withValues(alpha: 0.12),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.volume_up_rounded,
-                          size: 18,
-                          color: AppTheme.magenta,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               );
@@ -2408,7 +2565,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
   }
 }
 
-// ── Placeholder tabs ───────────────────────────────────────────────────────────
+// ── Placeholder empty state ────────────────────────────────────────────────────
 
 class _PlaceholderTab extends StatelessWidget {
   const _PlaceholderTab({required this.icon, required this.label});
@@ -2421,10 +2578,12 @@ class _PlaceholderTab extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 48, color: const Color(0xFFCCCCCC)),
+          Icon(icon, size: 42, color: AppTheme.border),
           const SizedBox(height: 12),
-          Text(label,
-              style: const TextStyle(color: Color(0xFFAAAAAA), fontSize: 16)),
+          Text(
+            label,
+            style: const TextStyle(color: AppTheme.textMuted, fontSize: 14),
+          ),
         ],
       ),
     );

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
-import '../models/conversation_models.dart';
 
-/// Dropdown selector for a single language slot.
+import '../models/conversation_models.dart';
+import '../theme/app_theme.dart';
+
+/// Sleek dark studio dropdown selector for a single language slot.
 class LanguageSelector extends StatelessWidget {
   const LanguageSelector({
     super.key,
@@ -16,13 +18,12 @@ class LanguageSelector extends StatelessWidget {
   final String selectedCode;
   final ValueChanged<String> onChanged;
   final bool enabled;
+
   /// When false, the 'Auto Detect' option is excluded from the list.
-  /// Use this for settings that require a concrete language choice.
   final bool showAuto;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final languages = showAuto
         ? kSupportedLanguages
         : kSupportedLanguages.where((l) => l.code != 'auto').toList();
@@ -34,14 +35,27 @@ class LanguageSelector extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label,
-            style: theme.textTheme.labelLarge
-                ?.copyWith(color: theme.colorScheme.primary)),
+        Text(
+          label.toUpperCase(),
+          style: const TextStyle(
+            color: AppTheme.textMuted,
+            fontSize: 10,
+            letterSpacing: 1.1,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
           value: selected.code,
+          dropdownColor: AppTheme.surfaceRaised,
+          iconEnabledColor: AppTheme.textSecondary,
+          style: const TextStyle(
+            color: AppTheme.textPrimary,
+            fontSize: 14,
+            fontWeight: FontWeight.w500,
+          ),
           decoration: const InputDecoration(
-            contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 11),
           ),
           isExpanded: true,
           items: languages
@@ -49,7 +63,7 @@ class LanguageSelector extends StatelessWidget {
                     value: lang.code,
                     child: Row(
                       children: [
-                        Text(lang.flag, style: const TextStyle(fontSize: 20)),
+                        Text(lang.flag, style: const TextStyle(fontSize: 18)),
                         const SizedBox(width: 10),
                         Text(lang.name),
                       ],
